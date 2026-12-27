@@ -1,0 +1,691 @@
+#shell_svg.swk
+/vga
+/input
+/memory
+/keyboard
+/loop
+/print
+/math
+/ports
+
+'''SweetKey OS Shell + VGA Demo — версия для ядра (Вариант А)
+
+Использует только то, что есть в kernel.c:
+  vga.print, vga.clear, vga.scroll, vga.cursor, vga.set_color
+  keyboard.init, keyboard.read, keyboard.wait, keyboard.buffer,
+  keyboard.flush, keyboard.pressed, keyboard.set_layout
+  input, input.int, input.char
+  memory.init, memory.alloc, memory.alloc_page, memory.free,
+  memory.free_page, memory.used, memory.available
+  math.abs, math.max, math.min, math.random
+  print, print.line, print.clear
+  ports.outb, ports.inb, ports.outw, ports.inw, ports.outl, ports.inl
+  hlt
+'''
+
+# ============================================================
+# Глобальное состояние
+# ============================================================
+var.global current_fg: int = 0x0A
+var.global current_bg: int = 0x00
+var.global alloc_count: int = 0
+var.global alloc_total: int = 0
+
+# ============================================================
+# Утилиты вывода
+# ============================================================
+
+def hline():
+    '''Горизонтальная линия из 40 символов'''
+    vga.print('----------------------------------------\n')
+
+def banner(title: str):
+    '''Заголовок с рамкой'''
+    hline()
+    vga.print('  ' + title + '\n')
+    hline()
+
+def info(msg: str):
+    '''Сообщение с префиксом [INFO]'''
+    vga.set_color(fg=0x0E, bg=current_bg)
+    vga.print('[INFO] ' + msg + '\n')
+    vga.set_color(fg=current_fg, bg=current_bg)
+
+def ok(msg: str):
+    '''Сообщение с префиксом [OK]'''
+    vga.set_color(fg=0x0A, bg=current_bg)
+    vga.print('[ OK ] ' + msg + '\n')
+    vga.set_color(fg=current_fg, bg=current_bg)
+
+def err(msg: str):
+    '''Сообщение с префиксом [ERR]'''
+    vga.set_color(fg=0x0C, bg=current_bg)
+    vga.print('[ERR!] ' + msg + '\n')
+    vga.set_color(fg=current_fg, bg=current_bg)
+
+# ============================================================
+# Смена цветов
+# ============================================================
+
+def set_fg(n: int):
+    '''Установить цвет текста (0-15)'''
+    if n < 0 or n > 15:
+        err('цвет должен быть 0..15')
+        return
+    current_fg = n
+    vga.set_color(fg=n, bg=current_bg)
+    ok('цвет текста = ' + str(n))
+
+def set_bg(n: int):
+    '''Установить цвет фона (0-15)'''
+    if n < 0 or n > 15:
+        err('цвет должен быть 0..15')
+        return
+    current_bg = n
+    vga.set_color(fg=current_fg, bg=n)
+    ok('цвет фона = ' + str(n))
+
+# ============================================================
+# Демо VGA
+# ============================================================
+
+def vga_demo():
+    '''Полная демонстрация VGA: цвета, курсор, прокрутка, рамки'''
+    vga.set_color(fg=0x0F, bg=0x01)
+    vga.clear()
+    banner('SweetKey VGA Demo')
+    vga.print('\n')
+
+    vga.set_color(fg=0x0E, bg=0x01)
+    vga.print('Цвета текста (0..15):\n')
+    vga.set_color(fg=0x0F, bg=0x01)
+    vga.print('  0 чёрный     1 синий      2 зелёный\n')
+    vga.print('  3 циан       4 красный    5 малиновый\n')
+    vga.print('  6 коричневый  7 серый      8 тёмно-серый\n')
+    vga.print('  9 ярко-синий  10 ярко-зел. 11 ярко-циан\n')
+    vga.print('  12 ярко-красн 13 ярко-мал. 14 жёлтый\n')
+    vga.print('  15 белый\n\n')
+
+    vga.set_color(fg=0x0A, bg=0x01)
+    vga.print('Зелёный на синем\n')
+    vga.set_color(fg=0x0E, bg=0x01)
+    vga.print('Жёлтый на синем\n')
+    vga.set_color(fg=0x0C, bg=0x01)
+    vga.print('Красный на синем\n')
+    vga.set_color(fg=0x0F, bg=0x01)
+
+    vga.cursor(0, 22)
+    vga.print('[курсор в (0,22)]\n')
+    vga.cursor(5, 23)
+    vga.print('[курсор в (5,23)]\n')
+
+    vga.print('\nНажмите любую клавишу для прокрутки...\n')
+    keyboard.wait()
+    vga.scroll()
+    vga.print('[экран прокручен]\n\n')
+
+    vga.print('Проверка keyboard.pressed:\n')
+    if keyboard.pressed('Esc'):
+        vga.print('  Esc нажата\n')
+    else:
+        vga.print('  Esc не нажата\n')
+    if keyboard.pressed('Enter'):
+        vga.print('  Enter нажата\n')
+    else:
+        vga.print('  Enter не нажата\n')
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.set_color(fg=current_fg, bg=current_bg)
+    vga.clear()
+
+# ============================================================
+# Демо клавиатуры
+# ============================================================
+
+def keyboard_demo():
+    '''Демонстрация всех функций keyboard'''
+    vga.clear()
+    banner('Keyboard Demo')
+    vga.print('\n')
+
+    keyboard.init()
+    ok('keyboard.init()')
+
+    keyboard.flush()
+    ok('keyboard.flush()')
+
+    keyboard.set_layout('ru')
+    ok("keyboard.set_layout('ru')")
+
+    vga.print('\nНажмите любую клавишу (wait)...\n')
+    k = keyboard.wait()
+    ok('wait вернул: ' + k)
+
+    vga.print('\nНажмите клавишу (read, без ожидания)...\n')
+    k = keyboard.read()
+    if k == '':
+        info('буфер пуст')
+    else:
+        ok('read вернул: ' + k)
+
+    buf = keyboard.buffer()
+    info('buffer: ' + buf)
+
+    vga.print('\nПроверка pressed(\'Esc\'): ')
+    if keyboard.pressed('Esc'):
+        vga.print('да\n')
+    else:
+        vga.print('нет\n')
+
+    vga.print('Проверка pressed(\'Enter\'): ')
+    if keyboard.pressed('Enter'):
+        vga.print('да\n')
+    else:
+        vga.print('нет\n')
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Демо памяти
+# ============================================================
+
+def memory_demo():
+    '''Демонстрация memory.*'''
+    vga.clear()
+    banner('Memory Demo')
+    vga.print('\n')
+
+    memory.init()
+    ok('memory.init()')
+
+    info('available: ' + str(memory.available()) + ' байт')
+    info('used: ' + str(memory.used()) + ' байт')
+
+    p1 = memory.alloc(64)
+    alloc_count = alloc_count + 1
+    alloc_total = alloc_total + 64
+    ok('alloc(64) -> ' + str(p1))
+    info('available: ' + str(memory.available()))
+    info('used: ' + str(memory.used()))
+
+    p2 = memory.alloc(128)
+    alloc_count = alloc_count + 1
+    alloc_total = alloc_total + 128
+    ok('alloc(128) -> ' + str(p2))
+    info('used: ' + str(memory.used()))
+
+    p3 = memory.alloc_page()
+    alloc_count = alloc_count + 1
+    ok('alloc_page() -> ' + str(p3))
+
+    memory.free(p1)
+    alloc_count = alloc_count - 1
+    ok('free(p1)')
+    memory.free(p2)
+    alloc_count = alloc_count - 1
+    ok('free(p2)')
+    memory.free_page(p3)
+    alloc_count = alloc_count - 1
+    ok('free_page(p3)')
+
+    info('итого выделено: ' + str(alloc_count) + ' блоков')
+    info('итого размер: ' + str(alloc_total) + ' байт')
+    info('available: ' + str(memory.available()))
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Демо математики (только abs/max/min/random)
+# ============================================================
+
+def math_demo():
+    '''Демонстрация math.* (только abs/max/min/random)'''
+    vga.clear()
+    banner('Math Demo')
+    vga.print('\n')
+
+    info('abs(-42) = ' + str(math.abs(-42)))
+    info('abs(42) = ' + str(math.abs(42)))
+    info('max(3, 7, 5, 1, 9) = ' + str(math.max(3, 7, 5, 1, 9)))
+    info('min(3, 7, 5, 1, 9) = ' + str(math.min(3, 7, 5, 1, 9)))
+    info('random(1, 100) = ' + str(math.random(1, 100)))
+    info('random(1, 6) = ' + str(math.random(1, 6)))
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Демо циклов
+# ============================================================
+
+def loop_demo():
+    '''Демонстрация именованных циклов, break/continue'''
+    vga.clear()
+    banner('Loop Demo')
+    vga.print('\n')
+
+    info('Вложенные именованные циклы:')
+    for i in range(0, 6) name='outer':
+        for j in range(0, 6) name='inner':
+            if i == 2 and j == 2:
+                vga.print('  break inner при (' + str(i) + ',' + str(j) + ')\n')
+                loop.break('inner')
+            if i == 4:
+                vga.print('  continue outer при i=' + str(i) + '\n')
+                loop.continue('outer')
+            if i == 5 and j == 1:
+                vga.print('  break outer при (' + str(i) + ',' + str(j) + ')\n')
+                loop.break('outer')
+            vga.print('  [' + str(i) + ',' + str(j) + '] ')
+
+    vga.print('\n\n')
+    info('Цикл с шагом:')
+    for k in range(10, 0, -2):
+        vga.print(str(k) + ' ')
+    vga.print('\n')
+
+    info('Цикл по строке:')
+    for ch in 'SweetKey':
+        vga.print('[' + ch + ']')
+    vga.print('\n\n')
+
+    vga.print('Нажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Демо портов
+# ============================================================
+
+def ports_demo():
+    '''Демонстрация ports.*'''
+    vga.clear()
+    banner('Ports Demo')
+    vga.print('\n')
+
+    info('COM1 = 0x3F8')
+
+    ports.outb(0x3F8, 'A')
+    ports.outb(0x3F8, 'B')
+    ports.outb(0x3F8, 'C')
+    ports.outb(0x3F8, '\n')
+    ok('outb(0x3F8, "A", "B", "C")')
+
+    b = ports.inb(0x3F8)
+    info('inb(0x3F8) = ' + str(b))
+
+    ports.outw(0x3F8, 0x1234)
+    w = ports.inw(0x3F8)
+    info('outw/inw = ' + str(w))
+
+    ports.outl(0x3F8, 0x12345678)
+    l = ports.inl(0x3F8)
+    info('outl/inl = ' + str(l))
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Демо структур
+# ============================================================
+
+struct Point:
+    x: int
+    y: int
+
+struct Color:
+    fg: int
+    bg: int
+
+def struct_demo():
+    '''Демонстрация struct'''
+    vga.clear()
+    banner('Struct Demo')
+    vga.print('\n')
+
+    p1 = Point(10, 20)
+    info('p1 = Point(' + str(p1.x) + ', ' + str(p1.y) + ')')
+
+    p2 = Point(3, 4)
+    info('p2 = Point(' + str(p2.x) + ', ' + str(p2.y) + ')')
+
+    c = Color(0x0E, 0x01)
+    info('c.fg = ' + str(c.fg))
+    info('c.bg = ' + str(c.bg))
+
+    vga.set_color(fg=c.fg, bg=c.bg)
+    vga.print('Цвет из структуры!\n')
+    vga.set_color(fg=current_fg, bg=current_bg)
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Демо ввода
+# ============================================================
+
+def input_demo():
+    '''Демонстрация input.*'''
+    vga.clear()
+    banner('Input Demo')
+    vga.print('\n')
+
+    s = input('Введите строку: ')
+    info('input() -> ' + s)
+
+    n = input.int('Введите число: ')
+    info('input.int() -> ' + str(n))
+    info('n * 2 = ' + str(n * 2))
+
+    c = input.char('Введите символ: ')
+    info('input.char() -> ' + c)
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Демо утилит (без float)
+# ============================================================
+
+def util_demo():
+    '''Демонстрация встроенных функций (без float)'''
+    vga.clear()
+    banner('Builtin Demo')
+    vga.print('\n')
+
+    info('str(42) = ' + str(42))
+    info('str(true) = ' + str(true))
+    info('int("123") = ' + str(int('123')))
+
+    info('len("SweetKey") = ' + str(len('SweetKey')))
+    info('len("Привет") = ' + str(len('Привет')))
+    info('len([1,2,3]) = ' + str(len([1, 2, 3])))
+
+    info('ord("A") = ' + str(ord('A')))
+    info('chr(65) = ' + chr(65))
+    info('chr(0x44F) = ' + chr(0x44F))
+
+    s = 'SweetKey OS'
+    info('s = ' + s)
+    info('s[0:5] = ' + s[0:5])
+    info('s[6:] = ' + s[6:])
+    info('s[0] = ' + s[0])
+
+    lst = [10, 20, 30]
+    info('lst = [10, 20, 30]')
+    info('lst[1] = ' + str(lst[1]))
+    lst.append(40)
+    info('после append(40): len = ' + str(len(lst)))
+    p = lst.pop()
+    info('pop() = ' + str(p))
+    info('len после pop = ' + str(len(lst)))
+
+    info('true and false = ' + str(true and false))
+    info('true or false = ' + str(true or false))
+    info('not true = ' + str(not true))
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Калькулятор (целочисленный)
+# ============================================================
+
+def calc_demo():
+    '''Простой целочисленный калькулятор'''
+    vga.clear()
+    banner('Calculator (int)')
+    vga.print('\n')
+
+    a = input.int('Первое число: ')
+    op = input('Операция (+, -, *, /, %): ')
+    b = input.int('Второе число: ')
+
+    if op == '+':
+        info(str(a) + ' + ' + str(b) + ' = ' + str(a + b))
+    elif op == '-':
+        info(str(a) + ' - ' + str(b) + ' = ' + str(a - b))
+    elif op == '*':
+        info(str(a) + ' * ' + str(b) + ' = ' + str(a * b))
+    elif op == '/':
+        if b == 0:
+            err('деление на ноль')
+        else:
+            info(str(a) + ' / ' + str(b) + ' = ' + str(a / b))
+    elif op == '%':
+        if b == 0:
+            err('деление на ноль')
+        else:
+            info(str(a) + ' % ' + str(b) + ' = ' + str(a % b))
+    else:
+        err('неизвестная операция: ' + op)
+
+    vga.print('\nНажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Справка
+# ============================================================
+
+def show_help():
+    '''Показать список команд'''
+    vga.clear()
+    banner('Справка SweetKey OS')
+    vga.print('\n')
+
+    vga.set_color(fg=0x0E, bg=0x00)
+    vga.print('Команды:\n')
+    vga.set_color(fg=0x0F, bg=0x00)
+
+    vga.print('  help           эта справка\n')
+    vga.print('  hello          приветствие\n')
+    vga.print('  version        версия ОС\n')
+    vga.print('  clear          очистить экран\n')
+    vga.print('  banner TEXT    вывести баннер\n')
+    vga.print('  echo TEXT      вывести текст\n')
+    vga.print('  color N        цвет текста (0-15)\n')
+    vga.print('  bg N           цвет фона (0-15)\n')
+    vga.print('  cursor X Y     позиция курсора\n')
+    vga.print('  scroll         прокрутить экран\n')
+    vga.print('\n')
+    vga.print('  vga            демо VGA\n')
+    vga.print('  keyboard       демо клавиатуры\n')
+    vga.print('  memory         демо памяти\n')
+    vga.print('  math           демо математики\n')
+    vga.print('  loops          демо циклов\n')
+    vga.print('  ports          демо портов\n')
+    vga.print('  structs        демо структур\n')
+    vga.print('  inputs         демо ввода\n')
+    vga.print('  builtins       демо встроенных функций\n')
+    vga.print('  calc           калькулятор\n')
+    vga.print('\n')
+    vga.print('  exit           выход из оболочки\n')
+    vga.print('  q              выход (короткая форма)\n')
+    vga.print('\n')
+
+    vga.print('Нажмите любую клавишу для возврата...\n')
+    keyboard.wait()
+    vga.clear()
+
+# ============================================================
+# Команды оболочки
+# ============================================================
+
+def cmd_hello():
+    vga.set_color(fg=0x0A, bg=0x00)
+    vga.print('Hello from SweetKey OS!\n')
+    vga.set_color(fg=current_fg, bg=current_bg)
+
+def cmd_version():
+    vga.set_color(fg=0x0E, bg=0x00)
+    vga.print('SweetKey OS v0.5 (kernel)\n')
+    vga.print('Compiler: sweetkey.py (этап 7)\n')
+    vga.print('Runtime:  kernel.c\n')
+    vga.set_color(fg=current_fg, bg=current_bg)
+
+def cmd_banner(text: str):
+    vga.set_color(fg=0x0E, bg=current_bg)
+    banner(text)
+    vga.set_color(fg=current_fg, bg=current_bg)
+
+def cmd_echo(text: str):
+    vga.print(text + '\n')
+
+def cmd_cursor(x: int, y: int):
+    vga.cursor(x, y)
+    vga.print('[курсор в (' + str(x) + ',' + str(y) + ')]\n')
+
+# ============================================================
+# Главный цикл оболочки
+# ============================================================
+
+def main():
+    '''Точка входа оболочки'''
+    keyboard.init()
+    keyboard.set_layout('ru')
+    keyboard.flush()
+
+    vga.set_color(fg=0x0A, bg=0x00)
+    vga.clear()
+
+    vga.print('========================================\n')
+    vga.print('     SweetKey OS Shell v0.5\n')
+    vga.print('     Type help for commands\n')
+    vga.print('========================================\n\n')
+
+    loop:
+        command = input('> ')
+
+        if command == 'help':
+            show_help()
+        elif command == 'hello':
+            cmd_hello()
+        elif command == 'version':
+            cmd_version()
+        elif command == 'clear':
+            vga.clear()
+        elif command == 'vga':
+            vga_demo()
+        elif command == 'keyboard':
+            keyboard_demo()
+        elif command == 'memory':
+            memory_demo()
+        elif command == 'math':
+            math_demo()
+        elif command == 'loops':
+            loop_demo()
+        elif command == 'ports':
+            ports_demo()
+        elif command == 'structs':
+            struct_demo()
+        elif command == 'inputs':
+            input_demo()
+        elif command == 'builtins':
+            util_demo()
+        elif command == 'calc':
+            calc_demo()
+        elif command == 'scroll':
+            vga.scroll()
+            ok('экран прокручен')
+        elif command == 'exit':
+            vga.set_color(fg=0x0F, bg=0x00)
+            vga.clear()
+            vga.print('Выход из оболочки...\n')
+            loop.break()
+        elif command == 'q':
+            vga.set_color(fg=0x0F, bg=0x00)
+            vga.clear()
+            vga.print('До свидания!\n')
+            loop.break()
+        elif command == 'color 0':
+            set_fg(0)
+        elif command == 'color 1':
+            set_fg(1)
+        elif command == 'color 2':
+            set_fg(2)
+        elif command == 'color 3':
+            set_fg(3)
+        elif command == 'color 4':
+            set_fg(4)
+        elif command == 'color 5':
+            set_fg(5)
+        elif command == 'color 6':
+            set_fg(6)
+        elif command == 'color 7':
+            set_fg(7)
+        elif command == 'color 8':
+            set_fg(8)
+        elif command == 'color 9':
+            set_fg(9)
+        elif command == 'color 10':
+            set_fg(10)
+        elif command == 'color 11':
+            set_fg(11)
+        elif command == 'color 12':
+            set_fg(12)
+        elif command == 'color 13':
+            set_fg(13)
+        elif command == 'color 14':
+            set_fg(14)
+        elif command == 'color 15':
+            set_fg(15)
+        elif command == 'bg 0':
+            set_bg(0)
+        elif command == 'bg 1':
+            set_bg(1)
+        elif command == 'bg 2':
+            set_bg(2)
+        elif command == 'bg 3':
+            set_bg(3)
+        elif command == 'bg 4':
+            set_bg(4)
+        elif command == 'bg 5':
+            set_bg(5)
+        elif command == 'bg 6':
+            set_bg(6)
+        elif command == 'bg 7':
+            set_bg(7)
+        elif command == 'cursor 0 0':
+            cmd_cursor(0, 0)
+        elif command == 'cursor 0 5':
+            cmd_cursor(0, 5)
+        elif command == 'cursor 5 10':
+            cmd_cursor(5, 10)
+        elif command == 'cursor 10 20':
+            cmd_cursor(10, 20)
+        elif command == 'banner SweetKey':
+            cmd_banner('SweetKey')
+        elif command == 'banner Hello World':
+            cmd_banner('Hello World')
+        elif command == 'banner VGA Demo':
+            cmd_banner('VGA Demo')
+        elif command == 'echo Hello':
+            cmd_echo('Hello')
+        elif command == 'echo SweetKey OS':
+            cmd_echo('SweetKey OS')
+        elif command == 'echo test 123':
+            cmd_echo('test 123')
+        elif command != '':
+            err('неизвестная команда: ' + command)
+            info('введите help для списка команд')
+        else:
+            vga.print('\n')
+
+# ============================================================
+# Запуск
+# ============================================================
+
+main()
+
+//end(#shell_svg.swk)
