@@ -1,0 +1,16 @@
+#hello.swk
+/print
+/loop
+
+'''Эту программу уже может собрать компилятор, написанный на SweetKey'''
+
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print('Привет от компилятора на SweetKey!')
+for i in range(10):
+    print('fib(' + str(i) + ') = ' + str(fib(i)))
+
+//end(#hello.swk)

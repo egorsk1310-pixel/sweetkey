@@ -1,0 +1,247 @@
+#lexer.swk
+/print
+/text
+/sys
+/loop
+
+'''Лексер SweetKey на самом SweetKey. Повторяет tokenize() из sweetkey.py'''
+
+struct Token:
+    kind: str
+    value: str
+    line: int
+
+var.global TWO_CHARS: list[str] = ['->', '==', '!=', '<=', '>=', '+=', '-=',
+                                   '*=', '/=', '%=', '<<', '>>']
+var.global SUPPORTED: list[str] = ['print', 'func', 'use', 'var', 'logic',
+                                   'loop', 'input', 'text', 'sys', 'keyboard',
+                                   'redaction', 'memory', 'vga', 'ports',
+                                   'math', 'idt']
+
+def fail(message: str, number: int):
+    print('///error/// строка ' + str(number) + ': ' + message)
+    sys.exit(1)
+
+# ---------- Символы и строки ----------
+def is_digit(c: str) -> bool:
+    return c in '0123456789'
+
+def is_letter(c: str) -> bool:
+    if c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_':
+        return true
+    code = ord(c)
+    return code >= 0x400 and code <= 0x4FF      # кириллица
+
+def is_word(c: str) -> bool:
+    return is_letter(c) or is_digit(c)
+
+def skip_blank(s: str, pos: int) -> int:
+    while pos < len(s) and s[pos] in ' \t':
+        pos += 1
+    return pos
+
+def skip_digits(s: str, pos: int) -> int:
+    while pos < len(s) and is_digit(s[pos]):
+        pos += 1
+    return pos
+
+def count_spaces(s: str) -> int:
+    pos = 0
+    while pos < len(s) and s[pos] == ' ':
+        pos += 1
+    return pos
+
+def strip(s: str) -> str:
+    start = skip_blank(s, 0)
+    stop = len(s)
+    while stop > start and s[stop - 1] in ' \t':
+        stop -= 1
+    return s[start:stop]
+
+def starts_with(s: str, prefix: str) -> bool:
+    return s[:len(prefix)] == prefix
+
+def split_lines(source: str) -> list[str]:
+    lines: list[str] = []
+    start = 0
+    pos = 0
+    while pos < len(source):
+        if source[pos] == '\n':
+            lines.append(source[start:pos])
+            start = pos + 1
+        pos += 1
+    if start < len(source):
+        lines.append(source[start:])
+    return lines
+
+# ---------- Заголовок, описания, импорты ----------
+def check_header(lines: list[str]):
+    for s in lines:
+        trimmed = strip(s)
+        if trimmed != '':
+            if starts_with(trimmed, '#') and trimmed[-4:] == '.swk':
+                return
+            fail('файл должен начинаться с заголовка #имя_файла.swk', 1)
+    fail('файл должен начинаться с заголовка #имя_файла.swk', 1)
+
+def docstring_end(lines: list[str], first: int, pos: int) -> int:
+    for i in range(first, len(lines)):
+        s = lines[i]
+        while pos < len(s):
+            if s[pos:pos + 3] == "'''":
+                rest = skip_blank(s, pos + 3)
+                if rest == len(s) or s[rest] == '#':
+                    return i
+            pos += 1
+        pos = 0
+    return -1
+
+def remove_docstrings(lines: list[str]):
+    i = 0
+    while i < len(lines):
+        start = skip_blank(lines[i], 0)
+        if starts_with(lines[i][start:], "'''"):
+            last = docstring_end(lines, i, start + 3)
+            if last >= 0:
+                for j in range(i, last + 1):
+                    lines[j] = ''
+                i = last
+        i += 1
+
+def module_name(s: str) -> str:
+    if len(s) < 2 or s[0] != '/':
+        return ''
+    pos = 1
+    while pos < len(s) and is_word(s[pos]):
+        pos += 1
+    rest = skip_blank(s, pos)
+    if pos > 1 and (rest == len(s) or s[rest] == '#'):
+        return s[1:pos]
+    return ''
+
+# ---------- Один токен ----------
+def string_end(s: str, pos: int) -> int:
+    quote = s[pos]
+    pos += 1
+    while pos < len(s):
+        if s[pos] == '\\':
+            pos += 2
+        elif s[pos] == quote:
+            return pos + 1
+        else:
+            pos += 1
+    return -1
+
+def scan(s: str, pos: int, number: int) -> Token:
+    c = s[pos]
+    stop = pos
+    if c == ' ':
+        while stop < len(s) and s[stop] == ' ':
+            stop += 1
+        return Token('SKIP', s[pos:stop], number)
+    if c == '#':
+        return Token('SKIP', s[pos:], number)
+    if is_digit(c):
+        stop = skip_digits(s, pos)
+        if stop + 1 < len(s) and s[stop] == '.' and is_digit(s[stop + 1]):
+            stop = skip_digits(s, stop + 1)
+            return Token('FLOAT', s[pos:stop], number)
+        hex = '0123456789abcdefABCDEF'
+        if s[pos:pos + 2] == '0x' and pos + 2 < len(s) and s[pos + 2] in hex:
+            stop = pos + 2
+            while stop < len(s) and s[stop] in hex:
+                stop += 1
+        return Token('INT', s[pos:stop], number)
+    if is_letter(c):
+        while stop < len(s) and is_word(s[stop]):
+            stop += 1
+        return Token('NAME', s[pos:stop], number)
+    if c == "'" or c == '"':
+        stop = string_end(s, pos)
+        if stop >= 0:
+            return Token('STRING', s[pos:stop], number)
+    if s[pos:pos + 2] in TWO_CHARS:
+        return Token('OP', s[pos:pos + 2], number)
+    if c in '-+*/%=<>()[]{}:,.&|^~':
+        return Token('OP', c, number)
+    shown = "'" + c + "'"
+    if c == '\t':
+        shown = "'\\t'"
+    elif c == "'":
+        shown = '"\'"'
+    fail('непонятный символ ' + shown, number)
+    return Token('SKIP', c, number)
+
+# ---------- Весь файл ----------
+func name='tokenize'(self, source: str) -> list[Token]:
+    lines = split_lines(source)
+    check_header(lines)
+    remove_docstrings(lines)
+
+    tokens: list[Token] = []
+    indents = [0]
+    depth = 0
+    number = 0
+    ended = false
+
+    for line in lines name='lines':
+        number += 1
+        if depth == 0:
+            trimmed = strip(line)
+            if starts_with(trimmed, '//end'):
+                if len(trimmed) == 5 or not is_word(trimmed[5]):
+                    ended = true
+                    loop.break('lines')
+            if trimmed == '' or starts_with(trimmed, '#') or starts_with(trimmed, '///'):
+                loop.continue('lines')
+            if starts_with(trimmed, '//close') or starts_with(trimmed, '/#'):
+                loop.continue('lines')
+            module = module_name(trimmed)
+            if module != '':
+                if module not in SUPPORTED:
+                    fail('неизвестный модуль /' + module, number)
+                loop.continue('lines')
+
+            width = count_spaces(line)
+            if line[width] == '\t':
+                fail('используйте пробелы, а не табы', number)
+            if width > indents[-1]:
+                indents.append(width)
+                tokens.append(Token('INDENT', '', number))
+            while width < indents[-1]:
+                indents.pop()
+                tokens.append(Token('DEDENT', '', number))
+            if width != indents[-1]:
+                fail('неверный отступ', number)
+
+        pos = count_spaces(line)
+        while pos < len(line):
+            token = scan(line, pos, number)
+            pos += len(token.value)
+            if token.kind != 'SKIP':
+                if token.value in ['(', '[', '{']:
+                    depth += 1
+                elif token.value in [')', ']', '}']:
+                    depth -= 1
+                tokens.append(token)
+        if depth == 0:
+            tokens.append(Token('NEWLINE', '', number))
+
+    if depth != 0:
+        fail('не закрыта скобка', number)
+    if not ended:
+        fail('файл должен заканчиваться строкой //end', number)
+    for i in range(1, len(indents)):
+        tokens.append(Token('DEDENT', '', number))
+    tokens.append(Token('EOF', '', number))
+    return tokens
+
+args = sys.args()
+if len(args) == 0:
+    print('Запуск: python sweetkey.py lexer.swk файл.swk')
+    sys.exit(1)
+
+for t in tokenize(text.read(args[0])):
+    print(str(t.line) + ' ' + t.kind + ' ' + t.value)
+
+//end(#lexer.swk)

@@ -1,0 +1,34 @@
+#demo.swk
+/print
+/input
+/loop
+
+'''Возможности SweetKey: этап 1'''
+
+var.global calls = int(0)
+
+func name='fib'(self, n: int) -> int:
+    calls += 1
+    if n < 2:
+        return n
+    return fib(n - 1) + use.fib(n - 2)
+
+def greet(who):
+    print('Привет, ' + who + '!')
+
+name = input('Как вас зовут? ')
+greet(name)
+print('fib(20) = ' + str(fib(20)))
+print('Вызовов: ' + str(calls))
+
+port: u16 = 0x3F8
+byte: u8 = 250
+byte += 10
+print('port = ' + str(port) + ', byte = ' + str(byte))
+
+for i in range(10, 0, -3) name='count':
+    print(i)
+    if i < 5:
+        loop.break('count')
+
+//end(#demo.swk)

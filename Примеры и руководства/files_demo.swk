@@ -1,0 +1,27 @@
+#files_demo.swk
+/print
+/text
+/sys
+/loop
+
+'''Файлы, аргументы и запуск программ'''
+
+args = sys.args()
+if len(args) == 0:
+    print('Запуск: python sweetkey.py files_demo.swk lexer_demo.swk')
+    sys.exit(1)
+
+source = text.read(args[0])
+lines = 0
+for ch in source:
+    if ch == '\n':
+        lines += 1
+
+report = 'Файл ' + args[0] + ': строк ' + str(lines) + ', символов ' + str(len(source))
+text.write('report.txt', report + '\n')
+print(text.read('report.txt'))
+
+code = sys.run('python --version')
+print('Код выхода: ' + str(code))
+
+//end(#files_demo.swk)

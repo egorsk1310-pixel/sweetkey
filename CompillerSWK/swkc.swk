@@ -1,0 +1,1034 @@
+#swkc.swk
+/print
+/loop
+/text
+/sys
+/redaction
+/#parser.swk
+
+'''Компилятор SweetKey на самом SweetKey. Умеет собрать сам себя.
+Есть: int, bool, str, списки, структуры, функции, циклы, подключение файлов.'''
+
+struct Value:
+    code: str
+    type: str
+    impure: bool
+    literal: bool
+    items: list[Value]
+
+struct Scope:
+    names: list[str]
+    types: list[str]
+    locals: list[str]
+    labels: list[str]
+    ids: list[int]
+    returns: str
+    is_main: bool
+    info: Instance
+
+struct Instance:
+    name: str
+    key: str
+    cname: str
+    returns: str
+    types: list[str]
+    params: list[str]
+    code: str
+
+struct Seq:
+    setup: str
+    codes: list[str]
+
+var.global c_ctx: Scope = none
+var.global c_functions: list[Node] = []
+var.global c_instances: list[Instance] = []
+var.global c_globals: list[str] = []
+var.global c_global_types: list[str] = []
+var.global c_counter = 0
+var.global c_effects = 0
+var.global c_structs: list[str] = []
+var.global c_struct_nodes: list[Node] = []
+var.global c_included: list[str] = []
+var.global c_include_globals: list[Node] = []
+var.global c_doc = ''
+
+# ---------- Мелочи ----------
+def find(items: list[str], wanted: str) -> int:
+    for i in range(len(items)):
+        if items[i] == wanted:
+            return i
+    return -1
+
+def before_colon(s: str) -> str:
+    for i in range(len(s)):
+        if s[i] == ':':
+            return s[:i]
+    return s
+
+def after_colon(s: str) -> str:
+    for i in range(len(s)):
+        if s[i] == ':':
+            return s[i + 1:]
+    return ''
+
+def unsupported(what: str, line: int):
+    fail(what + ' пока не поддерживается компилятором на SweetKey', line)
+
+def is_list(t: str) -> bool:
+    return starts_with(t, 'list[')
+
+def elem(t: str) -> str:
+    return t[5:-1]
+
+def is_struct(t: str) -> bool:
+    return t in c_structs
+
+def ctype(t: str) -> str:
+    if t == 'int':
+        return 'int64_t'
+    if t == 'str':
+        return 'const char *'
+    if is_list(t):
+        return 'SkList *'
+    if is_struct(t):
+        return 'struct s_' + t + ' *'
+    return t
+
+def check_type(t: str, line: int) -> str:
+    if is_list(t):
+        check_type(elem(t), line)
+    elif t not in ['int', 'bool', 'str'] and not is_struct(t):
+        unsupported('тип ' + shown(t), line)
+    return t
+
+def next_id() -> int:
+    c_counter += 1
+    return c_counter
+
+def pure(code: str, kind: str) -> Value:
+    return Value(code, kind, false, false, [])
+
+def new_scope(returns: str, is_main: bool) -> Scope:
+    return Scope([], [], [], [], [], returns, is_main, none)
+
+def known(v: Value, line: int) -> Value:
+    if v.type == 'list[?]' or v.type == 'none':
+        fail('тип неизвестен: укажите его, например x: list[int] = []', line)
+    return v
+
+def coerce(v: Value, target: str, line: int, what: str) -> str:
+    if v.literal and is_list(target):
+        return make_list(elem(target), v.items, line)
+    if v.type == target and target != 'void':
+        return v.code
+    if v.type == 'none' and is_struct(target):
+        return 'NULL'
+    fail(what + ': нужен тип ' + target + ', а получен ' + v.type + ". Тип переменной не меняется, для чисел есть 'as'", line)
+    return ''
+
+def make_list(item: str, items: list[Value], line: int) -> str:
+    title = 'l_' + str(next_id())
+    ct = ctype(item)
+    out = '({ SkList *' + title + ' = sk_list_new(sizeof(' + ct + ')); '
+    for v in items:
+        code = coerce(v, item, line, 'элемент списка')
+        out += 'sk_push(' + title + ', &(' + ct + '){' + code + '}); '
+    return out + title + '; })'
+
+# C не обещает порядок вычисления аргументов, а SweetKey обещает
+def order(values: list[Value], codes: list[str], types: list[str]) -> Seq:
+    impure = false
+    for v in values:
+        if v.impure:
+            impure = true
+    if len(codes) < 2 or not impure:
+        return Seq('', codes)
+    names: list[str] = []
+    setup = ''
+    for i in range(len(codes)):
+        temp = 't_' + str(next_id())
+        setup += ctype(types[i]) + ' ' + temp + ' = ' + codes[i] + '; '
+        names.append(temp)
+    return Seq(setup, names)
+
+def wrap(seq: Seq, code: str) -> str:
+    if seq.setup == '':
+        return code
+    return '({ ' + seq.setup + code + '; })'
+
+# ---------- Строковые литералы ----------
+def unescape(raw: str) -> str:
+    body = raw[1:-1]
+    parts: list[str] = []
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch == '\\' and i + 1 < len(body):
+            i += 1
+            ch = body[i]
+            if ch == 'n':
+                ch = '\n'
+            elif ch == 't':
+                ch = '\t'
+            elif ch == 'r':
+                ch = '\r'
+        parts.append(ch)
+        i += 1
+    return ''.join(parts)
+
+def c_string(s: str) -> str:
+    parts: list[str] = ['"']
+    for ch in s:
+        if ch == '\\' or ch == '"' or ch == '?':
+            parts.append('\\' + ch)
+        elif ch == '\n':
+            parts.append('\\n')
+        elif ch == '\t':
+            parts.append('\\t')
+        elif ch == '\r':
+            parts.append('\\r')
+        else:
+            parts.append(ch)
+    parts.append('"')
+    return ''.join(parts)
+
+# ---------- Выражения ----------
+def gen_expr(e: Node) -> Value:
+    before = c_effects
+    v = gen_value(e)
+    v.impure = c_effects > before
+    return v
+
+def gen_value(e: Node) -> Value:
+    if e.kind == 'Int':
+        return pure(e.value + 'LL', 'int')
+    if e.kind == 'Str':
+        return pure(c_string(unescape(e.value)), 'str')
+    if e.kind == 'Bool':
+        return pure(e.value, 'bool')
+    if e.kind == 'Name':
+        i = find(c_ctx.names, e.value)
+        if i >= 0:
+            return pure('u_' + e.value, c_ctx.types[i])
+        i = find(c_globals, e.value)
+        if i >= 0:
+            return pure('g_' + e.value, c_global_types[i])
+        fail('переменная ' + shown(e.value) + ' не определена', e.line)
+    if e.kind == 'Unary':
+        v = gen_expr(e.kids[0])
+        if e.value == 'not':
+            return pure('(!' + coerce(v, 'bool', e.line, 'not') + ')', 'bool')
+        if v.type != 'int':
+            fail('оператор ' + shown(e.value) + ' нельзя применить к ' + v.type, e.line)
+        return pure('((int64_t)(' + e.value + v.code + '))', 'int')
+    if e.kind == 'Binary':
+        a = gen_expr(e.kids[0])
+        b = gen_expr(e.kids[1])
+        return gen_binary(e.value, a, b, e.line)
+    if e.kind == 'None':
+        return pure('NULL', 'none')
+    if e.kind == 'List':
+        return gen_list(e)
+    if e.kind == 'Field':
+        place = field_pointer(e)
+        return pure('(*' + place.code + ')', place.type)
+    if e.kind == 'Method':
+        return gen_method(e)
+    if e.kind == 'Call':
+        return gen_call(e)
+    if e.kind == 'Index':
+        return gen_index(e)
+    if e.kind == 'Slice':
+        return gen_slice(e)
+    unsupported(e.kind, e.line)
+    return pure('', 'void')
+
+def gen_binary(op: str, a: Value, b: Value, line: int) -> Value:
+    what = 'оператор ' + shown(op)
+    if op == 'and' or op == 'or':
+        c_op = '||'
+        if op == 'and':
+            c_op = '&&'
+        x = coerce(a, 'bool', line, what)
+        y = coerce(b, 'bool', line, what)
+        return pure('(' + x + ' ' + c_op + ' ' + y + ')', 'bool')
+    values = [a, b]
+    if op == 'in' or op == 'not in':
+        code = contains(a, b, line)
+        if op == 'not in':
+            code = '(!' + code + ')'
+        return pure(code, 'bool')
+
+    kind = a.type
+    equality = op == '==' or op == '!='
+    if a.type != b.type:
+        if equality and b.type == 'none' and is_struct(a.type):
+            kind = a.type
+        elif equality and a.type == 'none' and is_struct(b.type):
+            kind = b.type
+        else:
+            fail(what + ': разные типы ' + a.type + ' и ' + b.type + ", используйте 'as' или str()", line)
+    if equality:
+        if is_list(kind) or (is_struct(kind) and a.type != 'none' and b.type != 'none'):
+            fail('структуры можно сравнивать только с none, списки пока не сравниваются', line)
+    seq = order(values, [coerce(a, kind, line, what), coerce(b, kind, line, what)], [kind, kind])
+    x = seq.codes[0]
+    y = seq.codes[1]
+    simple_op = '(' + x + ' ' + op + ' ' + y + ')'
+    if op == '==' or op == '!=':
+        if kind == 'str':
+            return pure(wrap(seq, '(strcmp(' + x + ', ' + y + ') ' + op + ' 0)'), 'bool')
+        return pure(wrap(seq, simple_op), 'bool')
+    if op in ['<', '>', '<=', '>=']:
+        if kind != 'int':
+            fail(what + ' работает только с числами', line)
+        return pure(wrap(seq, simple_op), 'bool')
+    if op == '+' and kind == 'str':
+        return pure(wrap(seq, 'sk_concat(' + x + ', ' + y + ')'), 'str')
+    if kind != 'int':
+        fail(what + ' нельзя применить к ' + kind, line)
+    if op == '/' or op == '%':
+        y = '(int64_t)sk_nonzero((int64_t)' + y + ')'
+    return pure(wrap(seq, '((int64_t)(' + x + ' ' + op + ' ' + y + '))'), 'int')
+
+def contains(a: Value, b: Value, line: int) -> str:
+    known(b, line)
+    if b.type == 'str':
+        needle = coerce(a, 'str', line, 'in')
+        found = order([a, b], [needle, b.code], ['str', 'str'])
+        return wrap(found, '(strstr(' + found.codes[1] + ', ' + found.codes[0] + ') != NULL)')
+    if not is_list(b.type):
+        fail("'in' работает со строками и списками", line)
+    item = elem(b.type)
+    wanted = coerce(a, item, line, 'in')
+    ct = ctype(item)
+    k = str(next_id())
+    current = '((' + ct + ' *)h_' + k + '->data)[i_' + k + ']'
+    same = current + ' == n_' + k
+    if item == 'str':
+        same = 'strcmp(' + current + ', n_' + k + ') == 0'
+    elif item != 'int' and item != 'bool':
+        fail("'in' не работает со списком " + item, line)
+    out = '({ ' + ct + ' n_' + k + ' = ' + wanted + '; SkList *h_' + k + ' = ' + b.code + '; '
+    out += 'bool f_' + k + ' = false; for (int64_t i_' + k + ' = 0; i_' + k + ' < h_' + k + '->len; i_' + k + '++)'
+    out += ' if (' + same + ') { f_' + k + ' = true; break; } f_' + k + '; })'
+    return out
+
+def to_str(v: Value, line: int) -> str:
+    if v.type == 'str':
+        return v.code
+    if v.type == 'bool':
+        return '(' + v.code + ' ? "true" : "false")'
+    if v.type == 'int':
+        return 'sk_str_int(' + v.code + ')'
+    fail('значение типа ' + v.type + ' нельзя вывести целиком', line)
+    return ''
+
+def single(args: list[Value], title: str, line: int) -> Value:
+    if len(args) != 1:
+        fail(title + ' принимает одно значение', line)
+    if args[0].type == 'void':
+        fail(title + ' принимает одно значение', line)
+    return args[0]
+
+def gen_call(e: Node) -> Value:
+    title = e.value
+    line = e.line
+    args: list[Value] = []
+    for kid in e.kids:
+        args.append(gen_expr(kid))
+
+    if title == 'print':
+        v = single(args, title, line)
+        if v.type == 'bool':
+            return pure('puts(' + v.code + ' ? "true" : "false")', 'void')
+        return pure('puts(' + to_str(v, line) + ')', 'void')
+    if title == 'print.line':
+        return pure('puts("----------------------------------------")', 'void')
+    if title == 'input':
+        c_effects += 1
+        prompt = '""'
+        if len(args) > 0:
+            prompt = coerce(single(args, title, line), 'str', line, 'input')
+        return pure('sk_input(' + prompt + ')', 'str')
+    if title == 'str':
+        return pure(to_str(single(args, title, line), line), 'str')
+    if title == 'int':
+        v = single(args, title, line)
+        if v.type == 'str':
+            return pure('sk_to_int(' + v.code + ')', 'int')
+        return pure('((int64_t)' + v.code + ')', 'int')
+    if title == 'len':
+        v = known(single(args, title, line), line)
+        if v.type == 'str':
+            return pure('sk_len(' + v.code + ')', 'int')
+        if is_list(v.type):
+            return pure('(' + v.code + ')->len', 'int')
+        fail('len() работает со строками и списками', line)
+    if title == 'ord':
+        code = coerce(single(args, title, line), 'str', line, 'ord')
+        return pure('sk_ord(' + code + ', ' + str(line) + ')', 'int')
+    if title == 'chr':
+        code = coerce(single(args, title, line), 'int', line, 'chr')
+        return pure('sk_chr(' + code + ', ' + str(line) + ')', 'str')
+    if is_struct(title):
+        return gen_struct(title, args, line)
+    return gen_user_call(title, args, line)
+
+def gen_struct(title: str, args: list[Value], line: int) -> Value:
+    fields = c_struct_nodes[find(c_structs, title)].kids
+    if len(args) != len(fields):
+        fail(title + ' ожидает значений: ' + str(len(fields)), line)
+    codes: list[str] = []
+    types: list[str] = []
+    for i in range(len(fields)):
+        kind = after_colon(fields[i].value)
+        types.append(kind)
+        codes.append(coerce(args[i], kind, line, 'поле ' + shown(before_colon(fields[i].value))))
+    seq = order(args, codes, types)
+    return pure(wrap(seq, 'n_' + title + '(' + ', '.join(seq.codes) + ')'), title)
+
+def gen_list(e: Node) -> Value:
+    items: list[Value] = []
+    for kid in e.kids:
+        items.append(gen_expr(kid))
+    item = 'none'
+    for v in items:
+        if item == 'none':
+            item = v.type
+    result = Value('', 'list[?]', false, true, items)
+    if item != 'none' and item != 'void' and item != 'list[?]':
+        result.code = make_list(item, items, e.line)
+        result.type = 'list[' + item + ']'
+    return result
+
+def field_pointer(e: Node) -> Value:
+    obj = gen_expr(e.kids[0])
+    if not is_struct(obj.type):
+        fail('у типа ' + obj.type + ' нет полей', e.line)
+    for f in c_struct_nodes[find(c_structs, obj.type)].kids:
+        if before_colon(f.value) == e.value:
+            code = '&((struct s_' + obj.type + ' *)sk_ref(' + obj.code + ', ' + str(e.line) + '))->m_' + e.value
+            return pure(code, after_colon(f.value))
+    fail('в ' + obj.type + ' нет поля ' + shown(e.value), e.line)
+    return pure('', 'void')
+
+def integer(e: Node, line: int) -> Value:
+    v = gen_expr(e)
+    if v.type != 'int':
+        fail('нужно целое число, а получен ' + v.type, line)
+    return v
+
+def index_pointer(obj: Value, index: Value, line: int) -> Value:
+    item = elem(obj.type)
+    seq = order([obj, index], [obj.code, index.code], [obj.type, index.type])
+    code = '(' + ctype(item) + ' *)sk_at(' + seq.codes[0] + ', ' + seq.codes[1] + ', ' + str(line) + ')'
+    return pure(wrap(seq, code), item)
+
+def gen_index(e: Node) -> Value:
+    obj = known(gen_expr(e.kids[0]), e.line)
+    index = integer(e.kids[1], e.line)
+    if obj.type == 'str':
+        seq = order([obj, index], [obj.code, index.code], ['str', 'int'])
+        code = 'sk_char_at(' + seq.codes[0] + ', ' + seq.codes[1] + ', ' + str(e.line) + ')'
+        return pure(wrap(seq, code), 'str')
+    if not is_list(obj.type):
+        fail('у типа ' + obj.type + ' нет индексов', e.line)
+    place = index_pointer(obj, index, e.line)
+    return pure('(*' + place.code + ')', place.type)
+
+def gen_slice(e: Node) -> Value:
+    values = [known(gen_expr(e.kids[0]), e.line)]
+    kind = values[0].type
+    if kind != 'str' and not is_list(kind):
+        fail('у типа ' + kind + ' нет срезов', e.line)
+    codes = [values[0].code]
+    bounds = ['0LL', 'INT64_MAX']
+    for i in range(2):
+        if e.kids[i + 1].kind == '-':
+            values.append(pure(bounds[i], 'int'))
+        else:
+            values.append(integer(e.kids[i + 1], e.line))
+        codes.append(values[i + 1].code)
+    seq = order(values, codes, [kind, 'int', 'int'])
+    function = 'sk_list_slice'
+    if kind == 'str':
+        function = 'sk_str_slice'
+    return pure(wrap(seq, function + '(' + ', '.join(seq.codes) + ')'), kind)
+
+# ---------- Методы и система ----------
+def is_system(obj: Node) -> bool:
+    if obj.kind != 'Name':
+        return false
+    if obj.value != 'text' and obj.value != 'sys':
+        return false
+    return obj.value not in c_ctx.names and obj.value not in c_globals
+
+def library(title: str, args: list[Value], types: list[str], line: int) -> Seq:
+    if len(args) != len(types):
+        fail(title + ' ожидает значений: ' + str(len(types)), line)
+    codes: list[str] = []
+    for i in range(len(args)):
+        codes.append(coerce(args[i], types[i], line, title))
+    c_effects += 1
+    return order(args, codes, types)
+
+def gen_system(e: Node, args: list[Value]) -> Value:
+    title = e.kids[0].value + '.' + e.value
+    line = e.line
+    at_line = ', ' + str(line) + ')'
+    if title == 'text.read':
+        s = library(title, args, ['str'], line)
+        return pure(wrap(s, 'sk_read(' + s.codes[0] + at_line), 'str')
+    if title == 'text.write':
+        s = library(title, args, ['str', 'str'], line)
+        return pure(wrap(s, 'sk_write(' + s.codes[0] + ', ' + s.codes[1] + at_line), 'void')
+    if title == 'text.exists':
+        s = library(title, args, ['str'], line)
+        return pure(wrap(s, 'sk_exists(' + s.codes[0] + ')'), 'bool')
+    if title == 'sys.args':
+        s = library(title, args, [], line)
+        return pure('sk_args()', 'list[str]')
+    if title == 'sys.run':
+        s = library(title, args, ['str'], line)
+        return pure(wrap(s, 'sk_run(' + s.codes[0] + ')'), 'int')
+    if title == 'sys.exit':
+        s = library(title, args, ['int'], line)
+        return pure(wrap(s, 'exit((int)' + s.codes[0] + ')'), 'void')
+    unsupported(title, line)
+    return pure('', 'void')
+
+def gen_method(e: Node) -> Value:
+    line = e.line
+    system = is_system(e.kids[0])
+    obj = pure('', 'void')
+    if not system:
+        obj = known(gen_expr(e.kids[0]), line)
+    args: list[Value] = []
+    for i in range(1, len(e.kids)):
+        args.append(gen_expr(e.kids[i]))
+    if system:
+        return gen_system(e, args)
+
+    if is_list(obj.type) and e.value == 'append' and len(args) == 1:
+        c_effects += 1
+        item = elem(obj.type)
+        value = coerce(args[0], item, line, 'append')
+        seq = order([obj, args[0]], [obj.code, value], [obj.type, item])
+        code = 'sk_push(' + seq.codes[0] + ', &(' + ctype(item) + '){' + seq.codes[1] + '})'
+        return pure(wrap(seq, code), 'void')
+    if is_list(obj.type) and e.value == 'pop' and len(args) == 0:
+        c_effects += 1
+        item = elem(obj.type)
+        return pure('(*(' + ctype(item) + ' *)sk_pop(' + obj.code + ', ' + str(line) + '))', item)
+    if obj.type == 'str' and e.value == 'join' and len(args) == 1:
+        parts = coerce(args[0], 'list[str]', line, 'join')
+        seq = order([obj, args[0]], [obj.code, parts], ['str', 'list[str]'])
+        return pure(wrap(seq, 'sk_join(' + seq.codes[0] + ', ' + seq.codes[1] + ')'), 'str')
+    fail('у типа ' + obj.type + ' нет метода ' + shown(e.value) + ' с таким числом аргументов', line)
+    return pure('', 'void')
+
+# ---------- Функции ----------
+def returns_value(tree: Node) -> bool:
+    if tree.kind == 'Return':
+        return tree.kids[0].kind != '-'
+    for kid in tree.kids:
+        if returns_value(kid):
+            return true
+    return false
+
+def has_break(tree: Node) -> bool:
+    if tree.kind == 'Jump' and before_colon(tree.value) == 'break':
+        return true
+    for kid in tree.kids:
+        if has_break(kid):
+            return true
+    return false
+
+def returns_always(body: Node) -> bool:
+    for s in body.kids:
+        if s.kind == 'Return':
+            return true
+        if s.kind == 'While':
+            if s.kids[0].kind == 'Bool' and s.kids[0].value == 'true' and not has_break(s.kids[1]):
+                return true
+        if s.kind == 'If':
+            if returns_always(s.kids[1]) and returns_always(s.kids[2]):
+                return true
+        if s.kind == 'ExprStmt':
+            call_node = s.kids[0]
+            if call_node.kind == 'Method' and call_node.value == 'exit':
+                if call_node.kids[0].value == 'sys':
+                    return true
+    return false
+
+def gen_user_call(title: str, args: list[Value], line: int) -> Value:
+    target: Node = none
+    for f in c_functions:
+        if f.value == title:
+            target = f
+    if target == none:
+        fail('функция ' + shown(title) + ' пока не поддерживается или не объявлена', line)
+    params = target.kids[0].kids
+    if len(args) != len(params):
+        fail(shown(title) + ' ожидает аргументов: ' + str(len(params)), line)
+    c_effects += 1
+    types: list[str] = []
+    codes: list[str] = []
+    for i in range(len(params)):
+        declared = after_colon(params[i].value)
+        kind = ''
+        if declared != '':
+            kind = check_type(declared, target.line)
+        else:
+            kind = known(args[i], line).type
+        types.append(kind)
+        codes.append(coerce(args[i], kind, line, 'аргумент ' + shown(before_colon(params[i].value))))
+    info = gen_instance(target, types)
+    if info.returns == '':
+        fail('укажите тип результата функции ' + shown(title) + ' через ->', line)
+    seq = order(args, codes, types)
+    return pure(wrap(seq, info.cname + '(' + ', '.join(seq.codes) + ')'), info.returns)
+
+def header(info: Instance) -> str:
+    parts: list[str] = []
+    for i in range(len(info.types)):
+        parts.append(ctype(info.types[i]) + ' u_' + info.params[i])
+    inside = ', '.join(parts)
+    if inside == '':
+        inside = 'void'
+    return 'static ' + ctype(info.returns) + ' ' + info.cname + '(' + inside + ')'
+
+def declarations() -> str:
+    out = ''
+    for title in c_ctx.locals:
+        kind = c_ctx.types[find(c_ctx.names, title)]
+        start = '0'
+        if kind == 'str':
+            start = '""'
+        elif is_list(kind):
+            start = 'sk_list_new(sizeof(' + ctype(elem(kind)) + '))'
+        out += '    ' + ctype(kind) + ' u_' + title + ' = ' + start + ';\n'
+    return out
+
+# Для каждого набора типов аргументов создаётся своя версия функции
+def gen_instance(f: Node, types: list[str]) -> Instance:
+    key = f.value + '(' + ','.join(types) + ')'
+    number = 0
+    for other in c_instances:
+        if other.key == key:
+            return other
+        if other.name == f.value:
+            number += 1
+    returns = f.kids[1].value
+    if returns != '':
+        returns = check_type(returns, f.line)
+    elif not returns_value(f.kids[2]):
+        returns = 'void'
+    cname = 'f_' + f.value
+    if number > 0:
+        cname += '_' + str(number)
+    params: list[str] = []
+    for p in f.kids[0].kids:
+        params.append(before_colon(p.value))
+    info = Instance(f.value, key, cname, returns, types, params, '')
+    c_instances.append(info)
+
+    outer = c_ctx
+    c_ctx = new_scope(returns, false)
+    c_ctx.info = info
+    for i in range(len(params)):
+        c_ctx.names.append(params[i])
+        c_ctx.types.append(types[i])
+    body = gen_block(f.kids[2], 1)
+    info.returns = c_ctx.returns
+    if info.returns == '':
+        info.returns = 'void'
+    if info.returns != 'void' and not returns_always(f.kids[2]):
+        fail('в функции ' + shown(f.value) + ' не во всех ветках есть return', f.line)
+    info.code = header(info) + ' {\n' + declarations() + body + '}\n'
+    c_ctx = outer
+    return info
+
+# ---------- Инструкции ----------
+def pad(depth: int) -> str:
+    out = ''
+    for i in range(depth):
+        out += '    '
+    return out
+
+def gen_block(body: Node, depth: int) -> str:
+    parts: list[str] = []
+    for s in body.kids:
+        parts.append(gen_stmt(s, depth))
+    return ''.join(parts)
+
+def declare(title: str, kind: str):
+    c_ctx.names.append(title)
+    c_ctx.types.append(kind)
+    c_ctx.locals.append(title)
+
+def gen_assign(s: Node, depth: int) -> str:
+    place = s.kids[0]
+    if place.kind != 'Name':
+        return assign_inside(s, depth)
+    value = gen_expr(s.kids[1])
+    title = place.value
+    declared = s.kids[2].value
+    kind = ''
+    target = 'u_' + title
+    i = find(c_ctx.names, title)
+    j = find(c_globals, title)
+    if i >= 0:
+        kind = c_ctx.types[i]
+    elif j >= 0:
+        kind = c_global_types[j]
+        target = 'g_' + title
+    else:
+        if s.value != '':
+            fail('переменная ' + shown(title) + ' не определена', s.line)
+        if declared != '':
+            kind = check_type(declared, s.line)
+        else:
+            kind = known(value, s.line).type
+        if kind == 'void':
+            fail('функция ничего не возвращает', s.line)
+        declare(title, kind)
+    if declared != '' and declared != kind:
+        fail('у ' + shown(title) + ' уже есть тип ' + kind, s.line)
+    if s.value != '':
+        value = gen_binary(s.value, pure(target, kind), value, s.line)
+    code = coerce(value, kind, s.line, 'переменная ' + shown(title))
+    return pad(depth) + target + ' = ' + code + ';\n'
+
+def assign_inside(s: Node, depth: int) -> str:
+    value = gen_expr(s.kids[1])
+    where = s.kids[0]
+    place = pure('', 'void')
+    if where.kind == 'Field':
+        place = field_pointer(where)
+    else:
+        obj = known(gen_expr(where.kids[0]), s.line)
+        if not is_list(obj.type):
+            fail('изменять по индексу можно только список, строки неизменяемы', s.line)
+        index = integer(where.kids[1], s.line)
+        place = index_pointer(obj, index, s.line)
+    k = str(next_id())
+    ct = ctype(place.type)
+    first = ''
+    result = 'v_' + k
+    # Сначала значение, потом адрес: append внутри значения двигает память
+    if s.value == '':
+        first = ct + ' v_' + k + ' = ' + coerce(value, place.type, s.line, 'присваивание') + ';'
+    else:
+        first = ctype(value.type) + ' v_' + k + ' = ' + value.code + ';'
+        current = pure('(*p_' + k + ')', place.type)
+        total = gen_binary(s.value, current, pure('v_' + k, value.type), s.line)
+        result = coerce(total, place.type, s.line, 'присваивание')
+    space = pad(depth)
+    inner = space + '    '
+    out = space + '{\n' + inner + first + '\n' + inner + ct + ' *p_' + k + ' = ' + place.code + ';\n'
+    return out + inner + '*p_' + k + ' = ' + result + ';\n' + space + '}\n'
+
+def gen_doc(s: Node, depth: int) -> str:
+    if before_colon(s.value) != 'redaction' or len(s.kids[0].kids) != 1:
+        unsupported('text.open и параметры text.redaction', s.line)
+    path = coerce(gen_expr(s.kids[0].kids[0]), 'str', s.line, 'имя файла')
+    outer = c_doc
+    c_doc = 'doc_' + str(next_id())
+    space = pad(depth)
+    out = space + '{\n' + space + '    SkDoc *' + c_doc + ' = sk_doc(' + path + ', false, ' + str(s.line) + ');\n'
+    out += gen_block(s.kids[1], depth + 1) + space + '}\n'
+    c_doc = outer
+    return out
+
+def gen_stmt(s: Node, depth: int) -> str:
+    space = pad(depth)
+    if s.kind == 'Pass':
+        return ''
+    if s.kind == 'ExprStmt':
+        return space + gen_expr(s.kids[0]).code + ';\n'
+    if s.kind == 'Assign':
+        return gen_assign(s, depth)
+    if s.kind == 'Global':
+        if not c_ctx.is_main:
+            fail('var.global пишется вне функций', s.line)
+        title = before_colon(s.value)
+        if title in c_globals or title in c_ctx.names:
+            fail('переменная ' + shown(title) + ' уже есть', s.line)
+        v = gen_expr(s.kids[0])
+        kind = ''
+        if after_colon(s.value) != '':
+            kind = check_type(after_colon(s.value), s.line)
+        else:
+            kind = known(v, s.line).type
+        code = coerce(v, kind, s.line, 'переменная ' + shown(title))
+        c_globals.append(title)
+        c_global_types.append(kind)
+        return space + 'g_' + title + ' = ' + code + ';\n'
+    if s.kind == 'Return':
+        return gen_return(s, depth)
+    if s.kind == 'Doc':
+        return gen_doc(s, depth)
+    if s.kind == 'Edit':
+        if before_colon(s.value) != 'remove.file':
+            unsupported('команда ' + before_colon(s.value), s.line)
+        return space + 'sk_doc_delete(' + c_doc + ', ' + str(s.line) + ');\n'
+    if s.kind == 'If':
+        cond = coerce(gen_expr(s.kids[0]), 'bool', s.line, 'условие if')
+        out = space + 'if (' + cond + ') {\n' + gen_block(s.kids[1], depth + 1) + space + '}\n'
+        if len(s.kids[2].kids) > 0:
+            out += space + 'else {\n' + gen_block(s.kids[2], depth + 1) + space + '}\n'
+        return out
+    if s.kind == 'While':
+        cond = coerce(gen_expr(s.kids[0]), 'bool', s.line, 'условие while')
+        n = next_id()
+        body = gen_loop(s.kids[1], s.value, n, depth)
+        return space + 'while (' + cond + ') {\n' + body + space + '}\n' + space + 'brk_' + str(n) + ': ;\n'
+    if s.kind == 'Range':
+        return gen_range(s, depth)
+    if s.kind == 'For':
+        return gen_for(s, depth)
+    if s.kind == 'Jump':
+        action = before_colon(s.value)
+        label = after_colon(s.value)
+        for i in range(len(c_ctx.ids) - 1, -1, -1):
+            if label == '' or c_ctx.labels[i] == label:
+                prefix = 'cont'
+                if action == 'break':
+                    prefix = 'brk'
+                return space + 'goto ' + prefix + '_' + str(c_ctx.ids[i]) + ';\n'
+        where = 'цикл'
+        if label != '':
+            where = 'цикл ' + shown(label)
+        fail('loop.' + action + ': ' + where + ' не найден', s.line)
+    unsupported(s.kind, s.line)
+    return ''
+
+def gen_return(s: Node, depth: int) -> str:
+    if c_ctx.is_main:
+        fail('return можно использовать только в функции', s.line)
+    if s.kids[0].kind == '-':
+        if c_ctx.returns != '' and c_ctx.returns != 'void':
+            fail('return без значения', s.line)
+        c_ctx.returns = 'void'
+        return pad(depth) + 'return;\n'
+    v = gen_expr(s.kids[0])
+    if c_ctx.returns == '':
+        # Тип из первого return нужен рекурсивным вызовам
+        c_ctx.returns = known(v, s.line).type
+        c_ctx.info.returns = c_ctx.returns
+    return pad(depth) + 'return ' + coerce(v, c_ctx.returns, s.line, 'return') + ';\n'
+
+def gen_loop(body: Node, label: str, n: int, depth: int) -> str:
+    c_ctx.labels.append(label)
+    c_ctx.ids.append(n)
+    code = gen_block(body, depth + 1)
+    c_ctx.labels.pop()
+    c_ctx.ids.pop()
+    return code + pad(depth + 1) + 'cont_' + str(n) + ': ;\n'
+
+def loop_variable(title: str, kind: str, line: int):
+    i = find(c_ctx.names, title)
+    if i < 0:
+        declare(title, kind)
+    elif c_ctx.types[i] != kind:
+        fail('переменная цикла ' + shown(title) + ' должна быть ' + kind, line)
+
+def gen_range(s: Node, depth: int) -> str:
+    bounds: list[str] = []
+    for a in s.kids[0].kids:
+        v = gen_expr(a)
+        if v.type != 'int':
+            fail('range принимает только целые числа', s.line)
+        bounds.append(v.code)
+    if len(bounds) == 1:
+        bounds = ['0LL', bounds[0]]
+    if len(bounds) == 2:
+        bounds.append('1LL')
+    if bounds[2] == '0LL':
+        fail('шаг range не может быть 0', s.line)
+    title = before_colon(s.value)
+    loop_variable(title, 'int', s.line)
+    n = next_id()
+    body = gen_loop(s.kids[1], after_colon(s.value), n, depth)
+    k = str(n)
+    space = pad(depth)
+    inner = space + '    '
+    out = space + '{\n'
+    out += inner + 'int64_t start_' + k + ' = ' + bounds[0] + ';\n'
+    out += inner + 'int64_t stop_' + k + ' = ' + bounds[1] + ';\n'
+    out += inner + 'int64_t step_' + k + ' = ' + bounds[2] + ';\n'
+    out += inner + 'for (int64_t i_' + k + ' = start_' + k + '; step_' + k + ' > 0 ? i_' + k + ' < stop_' + k + ' : i_' + k + ' > stop_' + k + '; i_' + k + ' += step_' + k + ') {\n'
+    out += inner + 'u_' + title + ' = i_' + k + ';\n' + body
+    out += inner + '}\n' + space + '}\n' + space + 'brk_' + k + ': ;\n'
+    return out
+
+def gen_for(s: Node, depth: int) -> str:
+    seq = known(gen_expr(s.kids[0]), s.line)
+    if seq.type != 'str' and not is_list(seq.type):
+        fail('for обходит range, список или строку', s.line)
+    item = 'str'
+    if is_list(seq.type):
+        item = elem(seq.type)
+    title = before_colon(s.value)
+    loop_variable(title, item, s.line)
+    n = next_id()
+    body = gen_loop(s.kids[1], after_colon(s.value), n, depth)
+    k = str(n)
+    space = pad(depth)
+    inner = space + '    '
+    length = 'sk_len(seq_' + k + ')'
+    current = 'sk_char_at(seq_' + k + ', i_' + k + ', ' + str(s.line) + ')'
+    if is_list(seq.type):
+        length = 'seq_' + k + '->len'
+        current = '((' + ctype(item) + ' *)seq_' + k + '->data)[i_' + k + ']'
+    out = space + '{\n' + inner + ctype(seq.type) + ' seq_' + k + ' = ' + seq.code + ';\n'
+    out += inner + 'for (int64_t i_' + k + ' = 0; i_' + k + ' < ' + length + '; i_' + k + '++) {\n'
+    out += inner + 'u_' + title + ' = ' + current + ';\n' + body
+    out += inner + '}\n' + space + '}\n' + space + 'brk_' + k + ': ;\n'
+    return out
+
+# ---------- Вся программа ----------
+def struct_code() -> str:
+    declared = ''
+    bodies = ''
+    for i in range(len(c_structs)):
+        title = c_structs[i]
+        node = c_struct_nodes[i]
+        members = ''
+        params: list[str] = []
+        copies = ''
+        for f in node.kids:
+            field = before_colon(f.value)
+            kind = check_type(after_colon(f.value), node.line)
+            members += '    ' + ctype(kind) + ' m_' + field + ';\n'
+            params.append(ctype(kind) + ' m_' + field)
+            copies += '    p->m_' + field + ' = m_' + field + ';\n'
+        declared += 'struct s_' + title + ';\n'
+        bodies += 'struct s_' + title + ' {\n' + members + '};\n'
+        bodies += 'static struct s_' + title + ' *n_' + title + '(' + ', '.join(params) + ') {\n'
+        bodies += '    struct s_' + title + ' *p = (struct s_' + title + ' *)sk_new(sizeof *p);\n'
+        bodies += copies + '    return p;\n}\n'
+    return declared + bodies
+
+def folder_of(path: str) -> str:
+    for i in range(len(path) - 1, -1, -1):
+        if path[i] == '/' or path[i] == '\\':
+            return path[:i + 1]
+    return ''
+
+def check_free(title: str):
+    if title in c_structs:
+        fail('имя ' + shown(title) + ' объявлено дважды', 1)
+    for f in c_functions:
+        if f.value == title:
+            fail('имя ' + shown(title) + ' объявлено дважды', 1)
+
+# Разбирает файл и всё, что он подключает
+def load_file(path: str, folder: str) -> Node:
+    source = text.read(path)
+    p_tokens = tokenize(source)
+    p_pos = 0
+    p_funcs = []
+    p_structs = []
+    p_uses = []
+    p_aliases = []
+    p_modes = []
+    tree = parse_program()
+    wanted: list[str] = []
+    for raw in split_lines(source):
+        if starts_with(raw, '/#'):
+            title = strip(raw[2:])
+            if title[-4:] == '.swk':
+                wanted.append(title)
+    for used in p_uses:
+        wanted.append(used)
+    for file in wanted:
+        if file not in c_included:
+            c_included.append(file)
+            other = load_file(folder + file, folder)
+            for s in other.kids[2].kids:
+                if s.kind == 'Global':
+                    c_include_globals.append(s)
+    for f in tree.kids[0].kids:
+        check_free(f.value)
+        c_functions.append(f)
+    for st in tree.kids[1].kids:
+        check_free(st.value)
+        c_structs.append(st.value)
+        c_struct_nodes.append(st)
+    return tree
+
+def compile_program(tree: Node) -> str:
+    structs_text = struct_code()
+    c_ctx = new_scope('', true)
+    statements: list[Node] = []
+    for s in c_include_globals:
+        statements.append(s)
+    for s in tree.kids[2].kids:
+        statements.append(s)
+    main_body = gen_block(group(statements), 1)
+    main_locals = declarations()
+    # Функции без вызовов тоже проверяем, если известны типы параметров
+    for f in c_functions:
+        used = false
+        for info in c_instances:
+            if info.name == f.value:
+                used = true
+        types: list[str] = []
+        for p in f.kids[0].kids:
+            if after_colon(p.value) != '':
+                types.append(check_type(after_colon(p.value), f.line))
+        if not used and len(types) == len(f.kids[0].kids):
+            gen_instance(f, types)
+
+    out: list[str] = [structs_text]
+    for i in range(len(c_globals)):
+        out.append('static ' + ctype(c_global_types[i]) + ' g_' + c_globals[i] + ';\n')
+    for info in c_instances:
+        out.append(header(info) + ';\n')
+    for info in c_instances:
+        out.append('\n' + info.code)
+    out.append('\nint main(int argc, char **argv) {\n    sk_argc = argc;\n    sk_argv = argv;\n    sk_setup();\n')
+    out.append(main_locals + main_body + '    return 0;\n}\n')
+    return ''.join(out)
+
+# ---------- Запуск ----------
+args = sys.args()
+if len(args) == 0:
+    print('Запуск: swkc программа.swk [--c] [-o имя]')
+    sys.exit(1)
+
+source_path = args[0]
+base = source_path
+if source_path[-4:] == '.swk':
+    base = source_path[:-4]
+only_c = false
+for i in range(1, len(args)):
+    if args[i] == '--c':
+        only_c = true
+    elif args[i] == '-o' and i + 1 < len(args):
+        base = args[i + 1]
+c_path = base + '.c'
+
+program = load_file(source_path, folder_of(source_path))
+generated = compile_program(program)
+text.write(c_path, text.read('runtime.c') + generated)
+
+if only_c:
+    sys.exit(0)
+
+exe = base + '.exe'
+files = ' -O2 -fwrapv -w "' + c_path + '" -o "' + exe + '"'
+status = sys.run('python -m ziglang cc' + files + ' -lshell32')
+if status != 0:
+    status = sys.run('gcc' + files + ' -lm')
+if status != 0:
+    print('///error/// компилятор C завершился с ошибкой')
+    sys.exit(1)
+text.redaction(c_path) as f:
+    remove.file()
+print('Собрано: ' + exe)
+
+//end(#swkc.swk)

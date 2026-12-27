@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SweetKey — Руководство</title><style>
+        :root {
+            --bg: #1a1a2e;
+            --surface: #16213e;
+            --surface2: #0f3460;
+            --text: #e0e0e0;
+            --text2: #b0b0b0;
+            --accent: #e94560;
+            --accent2: #ff6b81;
+            --green: #00d2a0;
+            --yellow: #ffd700;
+            --blue: #4da6ff;
+            --purple: #bb86fc;
+            --radius: 8px;
+            --shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.7;
+            display: flex;
+            min-height: 100vh;
+        }
+
+        /* Сайдбар */
+        .sidebar {
+            width: 280px;
+            min-width: 280px;
+            background: var(--surface);
+            padding: 20px;
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            overflow-y: auto;
+            border-right: 1px solid rgba(255,255,255,0.08);
+        }
+        .sidebar h2 {
+            color: var(--accent);
+            margin-bottom: 20px;
+            font-size: 1.4em;
+            text-align: center;
+        }
+        .sidebar h2 .swk {
+            color: var(--green);
+        }
+        .sidebar nav a {
+            display: block;
+            color: var(--text2);
+            text-decoration: none;
+            padding: 6px 12px;
+            border-radius: 4px;
+            margin: 2px 0;
+            font-size: 0.9em;
+            transition: 0.2s;
+        }
+        .sidebar nav a:hover {
+            background: var(--surface2);
+            color: var(--text);
+            padding-left: 16px;
+        }
+        .sidebar nav .section {
+            color: var(--accent);
+            font-weight: bold;
+            margin-top: 14px;
+            font-size: 0.95em;
+        }
+
+        /* Основной контент */
+        .main {
+            flex: 1;
+            padding: 30px 40px;
+            max-width: 900px;
+        }
+        h1 {
+            font-size: 2.4em;
+            color: var(--accent2);
+            margin-bottom: 10px;
+        }
+        h2 {
+            font-size: 1.7em;
+            color: var(--accent);
+            margin-top: 40px;
+            margin-bottom: 15px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid var(--surface2);
+        }
+        h3 {
+            font-size: 1.25em;
+            color: var(--green);
+            margin-top: 28px;
+            margin-bottom: 10px;
+        }
+        h4 {
+            color: var(--text);
+            margin-top: 18px;
+        }
+        p, li {
+            color: var(--text2);
+        }
+        em {
+            color: var(--yellow);
+            font-style: normal;
+        }
+        strong {
+            color: var(--text);
+        }
+
+        /* Карточка кода */
+        .code-block {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: var(--radius);
+            margin: 16px 0;
+            overflow: hidden;
+            box-shadow: var(--shadow);
+        }
+        .code-block .label {
+            background: #161b22;
+            padding: 8px 14px;
+            font-size: 0.8em;
+            color: #8b949e;
+            border-bottom: 1px solid #30363d;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .code-block .label .file {
+            color: var(--green);
+            font-weight: bold;
+        }
+        .code-block pre {
+            padding: 16px;
+            margin: 0;
+            overflow-x: auto;
+            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+            font-size: 0.88em;
+            line-height: 1.6;
+            color: #c9d1d9;
+        }
+        pre .kw { color: #ff7b72; }      /* ключевые слова */
+        pre .fn { color: #d2a8ff; }      /* функции */
+        pre .str { color: #a5d6ff; }     /* строки */
+        pre .num { color: #79c0ff; }     /* числа */
+        pre .cmt { color: #8b949e; font-style: italic; } /* комментарии */
+        pre .op  { color: #ff7b72; }     /* операторы */
+        pre .tp  { color: #7ee787; }     /* типы */
+        pre .mod { color: #f2cc60; }     /* модули */
+        pre .attr { color: #f2cc60; }    /* атрибуты */
+
+        /* Вывод программы */
+        .output-block {
+            background: #0a0f0a;
+            border: 1px solid #1a3a1a;
+            border-radius: var(--radius);
+            margin: 16px 0;
+            box-shadow: var(--shadow);
+        }
+        .output-block .label {
+            background: #0d1a0d;
+            padding: 8px 14px;
+            font-size: 0.8em;
+            color: var(--green);
+            border-bottom: 1px solid #1a3a1a;
+        }
+        .output-block pre {
+            padding: 14px 18px;
+            margin: 0;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 0.9em;
+            color: #8fbc8f;
+        }
+
+        /* Таблицы */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 16px 0;
+            font-size: 0.9em;
+        }
+        th {
+            background: var(--surface2);
+            color: var(--accent);
+            padding: 10px 14px;
+            text-align: left;
+            font-weight: 600;
+        }
+        td {
+            padding: 8px 14px;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+            color: var(--text2);
+        }
+        tr:hover td {
+            background: rgba(255,255,255,0.02);
+        }
+        td:first-child {
+            color: var(--green);
+            font-family: monospace;
+            white-space: nowrap;
+        }
+
+        /* Бейджи */
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 0.75em;
+            font-weight: bold;
+            margin: 0 2px;
+        }
+        .badge-new {
+            background: var(--accent);
+            color: #fff;
+        }
+        .badge-core {
+            background: var(--green);
+            color: #000;
+        }
+
+        /* Адаптив */
+        @media (max-width: 768px) {
+            body { flex-direction: column; }
+            .sidebar {
+                width: 100%;
+                min-width: auto;
+                height: auto;
+                position: static;
+                border-right: none;
+                border-bottom: 1px solid rgba(255,255,255,0.08);
+            }
+            .main { padding: 20px; }
+            h1 { font-size: 1.8em; }
+            pre { font-size: 0.78em; }
+        }
+    
+.main { min-width: 0; }</style></head><body>
+<aside class="sidebar"><h2><span class="swk">SweetKey</span> Руководство</h2><nav><a href="#intro">Введение</a><a href="#structure">Структура программы</a><a href="#vars">Переменные и типы</a><a href="#funcs">Функции</a><a href="#flow">Условия и циклы</a><a href="#data">Списки, строки, структуры</a><a href="#io">Ввод и вывод</a><a href="#files">Файлы и система</a><a href="#include">Подключение файлов</a><a href="#kernel">Модули ядра</a><a href="#build">Сборка и запуск</a><a href="#todo">Чего пока нет</a></nav></aside>
+<main class="main"><h1>🍬 SweetKey — Руководство по языку</h1><p><em>Версия 0.1</em></p><h2 id="intro">Введение</h2><p><strong>SweetKey</strong> — компилируемый язык с синтаксисом в духе Python, созданный для написания операционных систем. Программа переводится в C, а затем в машинный код. Типы <em>статические</em> и в основном выводятся сами.</p><h2 id="structure">Структура программы</h2><p>Файл начинается с заголовка с его именем и заканчивается строкой <code>//end</code>. Отступы задают блоки.</p><div class="code-block"><div class="label"><span class="file">📄 hello.swk</span></div><pre><span class="cmt">#hello.swk</span>
+<span class="mod">/print</span>
+
+<span class="cmt">'''Первая программа'''</span>
+
+<span class="fn">print</span>(<span class="str">'Привет, мир!'</span>)
+
+<span class="cmt">//end(#hello.swk)</span></pre></div><h2 id="vars">Переменные и типы</h2><div class="code-block"><div class="label"><span class="file">📄 пример.swk</span></div><pre>x = <span class="num">42</span>
+name = <span class="str">'SweetKey'</span>
+flag = <span class="kw">true</span>
+pi = <span class="num">3</span>.<span class="num">14</span>
+port: <span class="tp">u16</span> = <span class="num">0x3F8</span>
+letter = <span class="num">65</span> <span class="kw">as</span> <span class="tp">u8</span>
+text_value = <span class="str">'x = '</span> + <span class="tp">str</span>(x)
+<span class="kw">var</span>.global counter = <span class="num">0</span></pre></div><table><tr><th>Тип</th><th>Что хранит</th></tr><tr><td>int, i8–i64</td><td>целые со знаком (int — 64 бита)</td></tr><tr><td>u8–u64</td><td>целые без знака</td></tr><tr><td>float</td><td>дробные</td></tr><tr><td>bool</td><td>true или false</td></tr><tr><td>str</td><td>строка</td></tr><tr><td>list[T]</td><td>список значений одного типа</td></tr></table><p>Тип переменной не меняется. Числа разных типов приводят через <code>as</code>.</p><h2 id="funcs">Функции</h2><div class="code-block"><div class="label"><span class="file">📄 пример.swk</span></div><pre><span class="kw">def</span> <span class="fn">add</span>(a: <span class="tp">int</span>, b: <span class="tp">int</span>) -&gt; <span class="tp">int</span>:
+    <span class="kw">return</span> a + b
+
+<span class="kw">func</span> name=<span class="str">'greet'</span>(self, who):
+    <span class="fn">print</span>(<span class="str">'Привет, '</span> + who)
+
+<span class="fn">greet</span>(<span class="str">'мир'</span>)
+<span class="fn">print</span>(<span class="fn">add</span>(<span class="num">2</span>, <span class="num">3</span>))</pre></div><p>Типы параметров можно не писать: они берутся из вызова. Рекурсивной функции удобнее указать тип результата через <code>-&gt;</code>.</p><h2 id="flow">Условия и циклы</h2><div class="code-block"><div class="label"><span class="file">📄 пример.swk</span></div><pre><span class="kw">for</span> i <span class="kw">in</span> <span class="fn">range</span>(<span class="num">0</span>, <span class="num">10</span>, <span class="num">2</span>) name=<span class="str">'outer'</span>:
+    <span class="kw">if</span> i == <span class="num">2</span>:
+        <span class="kw">loop</span>.<span class="fn">continue</span>(<span class="str">'outer'</span>)
+    <span class="kw">elif</span> i &gt; <span class="num">6</span>:
+        <span class="kw">loop</span>.<span class="fn">break</span>(<span class="str">'outer'</span>)
+    <span class="fn">print</span>(i)
+
+n = <span class="num">3</span>
+<span class="kw">while</span> n &gt; <span class="num">0</span>:
+    n -= <span class="num">1</span>
+
+<span class="kw">loop</span>:
+    <span class="kw">loop</span>.<span class="fn">break</span>()</pre></div><h2 id="data">Списки, строки, структуры</h2><div class="code-block"><div class="label"><span class="file">📄 пример.swk</span></div><pre><span class="kw">struct</span> Token:
+    kind: <span class="tp">str</span>
+    line: <span class="tp">int</span>
+
+tokens: <span class="tp">list</span>[Token] = []
+tokens.<span class="fn">append</span>(<span class="fn">Token</span>(<span class="str">'name'</span>, <span class="num">1</span>))
+<span class="kw">for</span> t <span class="kw">in</span> tokens:
+    <span class="fn">print</span>(t.kind)
+
+nums = [<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>]
+<span class="fn">print</span>(<span class="fn">len</span>(nums))
+<span class="fn">print</span>(nums[-<span class="num">1</span>])
+<span class="fn">print</span>(<span class="num">2</span> <span class="kw">in</span> nums)
+word = <span class="str">'ключ'</span>
+<span class="fn">print</span>(word[<span class="num">0</span>:<span class="num">2</span>] + <span class="tp">str</span>(<span class="fn">ord</span>(word[<span class="num">0</span>])))</pre></div><p>Списки и структуры передаются по ссылке. Пустому списку нужен тип. Выход за границы и обращение к <code>none</code> останавливают программу с номером строки.</p><h2 id="io">Ввод и вывод</h2><div class="code-block"><div class="label"><span class="file">📄 пример.swk</span></div><pre>name = <span class="fn">input</span>(<span class="str">'Имя: '</span>)
+age = input.<span class="tp">int</span>(<span class="str">'Возраст: '</span>)
+<span class="fn">print</span>(name + <span class="str">': '</span> + <span class="tp">str</span>(age))
+print.<span class="fn">line</span>()</pre></div><h2 id="files">Файлы и система</h2><div class="code-block"><div class="label"><span class="file">📄 пример.swk</span></div><pre><span class="mod">/text</span>
+<span class="mod">/redaction</span>
+<span class="mod">/sys</span>
+
+text.<span class="fn">write</span>(<span class="str">'notes.txt'</span>, <span class="str">'первая'</span>)
+text.<span class="fn">redaction</span>(<span class="str">'notes.txt'</span>) <span class="kw">as</span> f:
+    add.<span class="fn">line</span>(<span class="str">'вторая'</span>)
+    <span class="fn">replace</span>(<span class="str">'первая'</span>, <span class="str">'начало'</span>)
+    <span class="fn">print</span>(f)
+    <span class="fn">save</span>()
+text.<span class="fn">open</span>(<span class="str">'notes.txt'</span>) <span class="kw">as</span> f:
+    <span class="fn">print</span>(f, line <span class="num">1</span>)
+    <span class="fn">print</span>(f, lines)
+args = sys.<span class="fn">args</span>()
+code_value = sys.<span class="fn">run</span>(<span class="str">'python --version'</span>)</pre></div><table><tr><th>Функция</th><th>Действие</th></tr><tr><td>text.read / write</td><td>прочитать или записать весь файл</td></tr><tr><td>text.exists / create</td><td>проверить или создать файл</td></tr><tr><td>add, remove, replace</td><td>правка внутри text.redaction</td></tr><tr><td>save, rename</td><td>сохранить, переименовать</td></tr><tr><td>sys.args, run, exit</td><td>аргументы, запуск команды, выход</td></tr></table><h2 id="include">Подключение файлов</h2><div class="code-block"><div class="label"><span class="file">📄 из соседнего файла</span></div><pre><span class="mod">/#lexer.swk</span>
+<span class="kw">use</span>(lexer.swk).<span class="fn">tokenize</span>(<span class="str">'x = 1'</span>)</pre></div><p>Берутся функции, структуры и <code>var.global</code>; остальной код подключённого файла не выполняется.</p><h2 id="kernel">Модули ядра</h2><div class="code-block"><div class="label"><span class="file">📄 пример.swk</span></div><pre><span class="mod">/vga</span>
+<span class="mod">/keyboard</span>
+<span class="mod">/memory</span>
+<span class="mod">/ports</span>
+
+vga.<span class="fn">set_color</span>(fg=<span class="num">0x0A</span>, bg=<span class="num">0x00</span>)
+vga.<span class="fn">clear</span>()
+vga.<span class="fn">print</span>(<span class="str">'SweetKey OS\n'</span>)
+p = memory.<span class="fn">alloc</span>(<span class="num">16</span>)
+<span class="fn">volatile_write</span>(p, <span class="num">7</span>)
+memory.<span class="fn">free</span>(p)
+ports.<span class="fn">outb</span>(<span class="num">0x3F8</span>, <span class="str">'A'</span>)
+key = keyboard.<span class="fn">wait</span>()
+<span class="fn">hlt</span>()</pre></div><table><tr><th>Модуль</th><th>Функции</th></tr><tr><td>vga</td><td>print, clear, scroll, cursor, set_color</td></tr><tr><td>keyboard</td><td>read, wait, pressed, buffer, flush</td></tr><tr><td>memory</td><td>alloc, free, used, available</td></tr><tr><td>ports</td><td>inb, inw, inl, outb, outw, outl</td></tr><tr><td>math</td><td>abs, max, min, pow, sqrt, sin, cos, round, random</td></tr></table><p>Обычный запуск <em>имитирует</em> железо в консоли. С <code>--kernel</code> собирается настоящее ядро: там нет файлов, дробных чисел, русских букв на экране и прерываний.</p><h2 id="build">Сборка и запуск</h2><div class="output-block"><div class="label">PowerShell</div><pre>python sweetkey.py program.swk            запустить
+python sweetkey.py program.swk --exe      сохранить .exe
+python sweetkey.py shell.swk --kernel     ядро в QEMU</pre></div><h3>Компилятор на самом SweetKey</h3><div class="output-block"><div class="label">PowerShell</div><pre>python sweetkey.py swkc.swk swkc.swk
+.\swkc.exe hello.swk</pre></div><p><code>swkc</code> знает основной язык: int, bool, str, списки, структуры, функции и циклы. Типы u8–u64, float и модули ядра пока есть только в <code>sweetkey.py</code>.</p><h2 id="todo">Чего пока нет</h2><p><code>var.new / dell / type / list</code>, <code>loop.state</code>, <code>const</code>, <code>idt.set_gate</code>, <code>text.find / search / batch</code>, <code>use.run</code>.</p></main></body></html>

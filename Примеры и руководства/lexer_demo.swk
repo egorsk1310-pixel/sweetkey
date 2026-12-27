@@ -1,0 +1,46 @@
+#lexer_demo.swk
+/print
+/loop
+
+'''Первый кусок компилятора SweetKey на самом SweetKey: маленький лексер'''
+
+struct Token:
+    kind: str
+    value: str
+    line: int
+
+def is_digit(ch):
+    return ch in '0123456789'
+
+def is_letter(ch):
+    return ch in 'abcdefghijklmnopqrstuvwxyz_' or ch in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+
+func name='tokenize'(self, source: str) -> list[Token]:
+    tokens: list[Token] = []
+    pos = 0
+    line = 1
+    while pos < len(source):
+        ch = source[pos]
+        start = pos
+        if ch == '\n':
+            line += 1
+            pos += 1
+        elif ch == ' ':
+            pos += 1
+        elif is_digit(ch):
+            while pos < len(source) and is_digit(source[pos]):
+                pos += 1
+            tokens.append(Token('int', source[start:pos], line))
+        elif is_letter(ch):
+            while pos < len(source) and (is_letter(source[pos]) or is_digit(source[pos])):
+                pos += 1
+            tokens.append(Token('name', source[start:pos], line))
+        else:
+            tokens.append(Token('op', ch, line))
+            pos += 1
+    return tokens
+
+for t in tokenize('x = 40 + 2\nprint(x)'):
+    print(str(t.line) + '  ' + t.kind + '  ' + t.value)
+
+//end(#lexer_demo.swk)

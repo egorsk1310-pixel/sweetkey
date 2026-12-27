@@ -1,0 +1,37 @@
+#kernel.swk
+/vga
+/ports
+/idt
+/memory
+/keyboard
+/loop
+
+'''Ядро SweetKey OS v0.1 (пока в режиме имитации, Ctrl+C для выхода)'''
+
+vga.set_color(fg=0x0F, bg=0x00)
+vga.clear()
+vga.print('SweetKey OS v0.1\n')
+vga.print('================\n\n')
+
+vga.print('[ OK ] IDT...\n')
+idt.init()
+
+vga.print('[ OK ] Memory...\n')
+memory.init()
+
+vga.print('[ OK ] Keyboard...\n')
+keyboard.init()
+
+vga.print('\nSystem ready.\n')
+vga.print('> ')
+
+loop:
+    key = keyboard.read()
+    if key != 0:
+        if key == '\n':
+            vga.print('\n> ')
+        else:
+            vga.print(key)
+    hlt()
+
+//end(#kernel.swk)

@@ -1,0 +1,29 @@
+#shell.swk
+/vga
+/input
+/memory
+/loop
+
+'''Маленькая командная оболочка SweetKey OS'''
+
+vga.set_color(fg=0x0A, bg=0x00)
+vga.clear()
+vga.print('SweetKey OS v0.2. Type help\n')
+
+loop:
+    command = input('> ')
+    if command == 'help':
+        print('help, hello, mem, color, clear')
+    elif command == 'hello':
+        print('Hello from SweetKey!')
+    elif command == 'mem':
+        print('free bytes: ' + str(memory.available()))
+    elif command == 'color':
+        vga.set_color(fg=0x0E, bg=0x01)
+        vga.clear()
+    elif command == 'clear':
+        vga.clear()
+    elif command != '':
+        print('unknown command: ' + command)
+
+//end(#shell.swk)

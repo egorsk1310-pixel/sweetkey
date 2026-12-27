@@ -1,0 +1,33 @@
+#calc.swk
+/print
+/input
+/loop
+
+'''Калькулятор из руководства'''
+
+print('=== Калькулятор ===')
+
+loop name='calc_loop':
+    print.line()
+    a = int(input('Первое число: '))
+    op = str(input('Операция (+, -, *, /): '))
+    b = int(input('Второе число: '))
+
+    if op == '+':
+        print('Результат: ' + str(a + b))
+    elif op == '-':
+        print('Результат: ' + str(a - b))
+    elif op == '*':
+        print('Результат: ' + str(a * b))
+    elif op == '/':
+        if b == 0:
+            print('Ошибка: деление на ноль!')
+        else:
+            print('Результат: ' + str(a / b))
+    else:
+        print('Неизвестная операция')
+
+    if input('Ещё раз? (y/n): ') != 'y':
+        loop.break('calc_loop')
+
+//end(#calc.swk)

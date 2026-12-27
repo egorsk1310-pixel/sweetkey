@@ -1,0 +1,535 @@
+#parser.swk
+/print
+/loop
+/text
+/sys
+/#lexer.swk
+
+'''Парсер SweetKey на самом SweetKey. Повторяет класс Parser из sweetkey.py'''
+
+struct Node:
+    kind: str
+    value: str
+    line: int
+    kids: list[Node]
+
+var.global p_tokens: list[Token] = []
+var.global p_pos = 0
+var.global p_aliases: list[str] = []
+var.global p_modes: list[str] = []
+var.global p_funcs: list[str] = []
+var.global p_uses: list[str] = []
+var.global p_structs: list[str] = []
+var.global RESERVED: list[str] = ['func', 'def', 'return', 'if', 'elif', 'else',
+    'while', 'for', 'in', 'as', 'and', 'or', 'not', 'true', 'false', 'none',
+    'pass', 'loop', 'var', 'struct']
+var.global BUILTINS: list[str] = ['print', 'input', 'str', 'int', 'float',
+    'range', 'len', 'ord', 'chr', 'hlt', 'volatile_read', 'volatile_write']
+var.global TYPE_NAMES: list[str] = ['int', 'i8', 'u8', 'i16', 'u16', 'i32', 'u32',
+    'i64', 'u64', 'float', 'bool', 'str', 'void', 'list']
+var.global EDITS: list[str] = ['add', 'remove', 'replace', 'rename', 'save']
+var.global LEVELS: list[list[str]] = [['or'], ['and'],
+    ['==', '!=', '<', '>', '<=', '>=', 'in'],
+    ['|'], ['^'], ['&'], ['<<', '>>'], ['+', '-'], ['*', '/', '%']]
+
+# ---------- Узлы ----------
+def leaf(kind: str, value: str, line: int) -> Node:
+    return Node(kind, value, line, [])
+
+def nothing() -> Node:
+    return leaf('-', '', 0)
+
+def group(items: list[Node]) -> Node:
+    return Node('Block', '', 0, items)
+
+def type_node(value: str) -> Node:
+    return leaf('Type', value, 0)
+
+# ---------- Токены ----------
+def cur() -> Token:
+    return p_tokens[p_pos]
+
+def at_any(values: list[str]) -> bool:
+    t = cur()
+    return (t.kind == 'OP' or t.kind == 'NAME') and t.value in values
+
+def at(value: str) -> bool:
+    t = cur()
+    return (t.kind == 'OP' or t.kind == 'NAME') and t.value == value
+
+def peek(offset: int) -> str:
+    return p_tokens[p_pos + offset].value
+
+def advance() -> Token:
+    t = cur()
+    p_pos += 1
+    return t
+
+def accept(value: str) -> bool:
+    if at(value):
+        p_pos += 1
+        return true
+    return false
+
+def shown(s: str) -> str:
+    quote = "'"
+    if "'" in s and '"' not in s:
+        quote = '"'
+    out = quote
+    for ch in s:
+        if ch == '\\' or ch == quote:
+            out += '\\'
+        out += ch
+    return out + quote
+
+def syntax_error(message: str):
+    t = cur()
+    found = t.value
+    if found == '':
+        found = t.kind
+    fail(message + ', а найдено ' + shown(found), t.line)
+
+def expect(value: str) -> Token:
+    if not at(value):
+        syntax_error('ожидалось ' + shown(value))
+    return advance()
+
+def expect_kind(kind: str) -> Token:
+    if cur().kind != kind:
+        syntax_error('ожидалось ' + kind)
+    return advance()
+
+def identifier() -> str:
+    if cur().kind != 'NAME' or cur().value in RESERVED:
+        syntax_error('ожидалось имя')
+    return advance().value
+
+def unquote(s: str) -> str:
+    return s[1:-1]
+
+def is_name(s: str) -> bool:
+    if s == '' or is_digit(s[0]):
+        return false
+    for ch in s:
+        if not is_word(ch):
+            return false
+    return true
+
+# ---------- Объявления ----------
+def type_name() -> str:
+    result = identifier()
+    if result == 'list':
+        expect('[')
+        result = 'list[' + type_name() + ']'
+        expect(']')
+    return result
+
+def parse_program() -> Node:
+    functions: list[Node] = []
+    structs: list[Node] = []
+    main: list[Node] = []
+    while cur().kind != 'EOF':
+        if at('func') or at('def'):
+            functions.append(function_def())
+        elif at('struct'):
+            structs.append(struct_def())
+        else:
+            main.append(statement())
+    return Node('Program', '', 0, [group(functions), group(structs), group(main)])
+
+def struct_def() -> Node:
+    line = advance().line
+    title = identifier()
+    expect(':')
+    expect_kind('NEWLINE')
+    expect_kind('INDENT')
+    fields: list[Node] = []
+    seen: list[str] = []
+    repeated = false
+    while cur().kind != 'DEDENT':
+        field = identifier()
+        expect(':')
+        fields.append(leaf('Param', field + ':' + type_name(), 0))
+        expect_kind('NEWLINE')
+        if field in seen:
+            repeated = true
+        seen.append(field)
+    advance()
+    if title in p_structs or title in p_funcs or title in BUILTINS or title in TYPE_NAMES:
+        fail('имя ' + shown(title) + ' уже занято', line)
+    if repeated:
+        fail('повторяющиеся поля в ' + shown(title), line)
+    p_structs.append(title)
+    return Node('Struct', title, line, fields)
+
+def function_def() -> Node:
+    start = advance()
+    title = ''
+    if start.value == 'func':
+        expect('name')
+        expect('=')
+        title = unquote(expect_kind('STRING').value)
+        if not is_name(title):
+            fail('недопустимое имя функции ' + shown(title), start.line)
+    else:
+        title = identifier()
+    expect('(')
+    params: list[Node] = []
+    while not at(')'):
+        param = identifier()
+        if not (param == 'self' and len(params) == 0):
+            declared = ''
+            if accept(':'):
+                declared = type_name()
+            params.append(leaf('Param', param + ':' + declared, 0))
+        if not accept(','):
+            loop.break()
+    expect(')')
+    returns = ''
+    if accept('->'):
+        returns = type_name()
+    body = block()
+    if title in p_funcs or title in p_structs or title in BUILTINS:
+        fail('имя функции ' + shown(title) + ' уже занято', start.line)
+    p_funcs.append(title)
+    return Node('Function', title, start.line,
+                [Node('Params', '', 0, params), type_node(returns), body])
+
+# ---------- Инструкции ----------
+def block() -> Node:
+    expect(':')
+    expect_kind('NEWLINE')
+    expect_kind('INDENT')
+    body: list[Node] = []
+    while cur().kind != 'DEDENT':
+        body.append(statement())
+    advance()
+    return group(body)
+
+def loop_name() -> str:
+    if accept('name'):
+        expect('=')
+        return unquote(expect_kind('STRING').value)
+    return ''
+
+def statement() -> Node:
+    line = cur().line
+    if accept('if'):
+        return if_statement(line)
+    if accept('while'):
+        cond = expr(0)
+        label = loop_name()
+        return Node('While', label, line, [cond, block()])
+    if accept('for'):
+        return for_statement(line)
+    if at('loop') and peek(1) != '.':
+        advance()
+        label = loop_name()
+        forever = leaf('Bool', 'true', line)
+        return Node('While', label, line, [forever, block()])
+    if at('func') or at('def'):
+        syntax_error('функции объявляются только на верхнем уровне')
+    if at('text') and peek(1) == '.':
+        if peek(2) == 'open' or peek(2) == 'redaction':
+            return document(line)
+    if len(p_modes) > 0:
+        if p_modes[-1] == 'redaction' and at_any(EDITS):
+            if peek(1) == '.' or peek(1) == '(':
+                command = edit(line)
+                expect_kind('NEWLINE')
+                return command
+
+    result = nothing()
+    if accept('pass'):
+        result = leaf('Pass', '', line)
+    elif accept('return'):
+        value = nothing()
+        if cur().kind != 'NEWLINE':
+            value = expr(0)
+        result = Node('Return', '', line, [value])
+    elif accept('var'):
+        expect('.')
+        expect('global')
+        title = identifier()
+        declared = ''
+        if accept(':'):
+            declared = type_name()
+        expect('=')
+        result = Node('Global', title + ':' + declared, line, [expr(0)])
+    elif accept('loop'):
+        expect('.')
+        action = advance().value
+        if action != 'break' and action != 'continue':
+            fail('loop.' + action + ' пока не поддерживается', line)
+        expect('(')
+        label = ''
+        if cur().kind == 'STRING':
+            label = unquote(advance().value)
+        expect(')')
+        result = leaf('Jump', action + ':' + label, line)
+    else:
+        result = simple(line)
+    expect_kind('NEWLINE')
+    return result
+
+def for_statement(line: int) -> Node:
+    variable = identifier()
+    expect('in')
+    if at('range') and peek(1) == '(':
+        p_pos += 2
+        args = arguments(')')
+        if len(args) < 1 or len(args) > 3:
+            fail('range принимает от 1 до 3 чисел', line)
+        label = loop_name()
+        return Node('Range', variable + ':' + label, line, [group(args), block()])
+    iterable = expr(0)
+    label = loop_name()
+    return Node('For', variable + ':' + label, line, [iterable, block()])
+
+def if_statement(line: int) -> Node:
+    cond = expr(0)
+    body = block()
+    orelse = group([])
+    if at('elif'):
+        elif_line = advance().line
+        orelse = group([if_statement(elif_line)])
+    elif accept('else'):
+        orelse = block()
+    return Node('If', '', line, [cond, body, orelse])
+
+def simple(line: int) -> Node:
+    target = expr(0)
+    declared = ''
+    if accept(':'):
+        if target.kind != 'Name':
+            fail('тип можно указать только у переменной', line)
+        declared = type_name()
+        if not at('='):
+            syntax_error("ожидалось '='")
+    if at_any(['=', '+=', '-=', '*=', '/=', '%=']):
+        if target.kind not in ['Name', 'Index', 'Field']:
+            fail('этому выражению нельзя присвоить значение', line)
+        op = advance().value
+        value = expr(0)
+        return Node('Assign', op[:-1], line, [target, value, type_node(declared)])
+    if target.kind not in ['Call', 'Method', 'DocPrint']:
+        fail('это выражение ничего не делает', line)
+    return Node('ExprStmt', '', line, [target])
+
+# ---------- Документы ----------
+def document(line: int) -> Node:
+    p_pos += 2
+    mode = advance().value
+    expect('(')
+    args = arguments(')')
+    expect('as')
+    alias = identifier()
+    p_aliases.append(alias)
+    p_modes.append(mode)
+    body = block()
+    p_aliases.pop()
+    p_modes.pop()
+    return Node('Doc', mode + ':' + alias, line, [group(args), body])
+
+def line_range() -> list[Node]:
+    first = expr(0)
+    expect('to')
+    last = leaf('End', '', 0)
+    if not accept('end'):
+        last = expr(0)
+    return [first, last]
+
+def edit(line: int) -> Node:
+    command = advance().value
+    if accept('.'):
+        command += '.' + expect_kind('NAME').value
+    expect('(')
+    alias = p_aliases[-1]
+    args: list[Node] = []
+    position = nothing()
+    span = nothing()
+    if command == 'add.text':
+        args.append(expr(0))
+        if accept(','):
+            expect('line')
+            if accept('end'):
+                position = leaf('End', '', 0)
+            else:
+                position = expr(0)
+        expect(')')
+    elif command == 'remove.line' and accept('for'):
+        span = Node('Span', '', 0, line_range())
+        expect(')')
+    elif command == 'remove.text' or command == 'remove.file':
+        accept(alias)
+        expect(')')
+    else:
+        args = arguments(')')
+    return Node('Edit', command + ':' + alias, line, [group(args), position, span])
+
+def doc_print(line: int) -> Node:
+    alias = advance().value
+    what = 'all'
+    first = nothing()
+    last = nothing()
+    if accept(','):
+        if accept('for'):
+            what = 'range'
+            pair = line_range()
+            first = pair[0]
+            last = pair[1]
+            if last.kind == 'End':
+                last = nothing()
+        elif accept('line'):
+            what = 'line'
+            first = expr(0)
+        else:
+            what = identifier()
+    expect(')')
+    return Node('DocPrint', alias + ':' + what, line, [first, last])
+
+# ---------- Выражения ----------
+def not_in() -> bool:
+    return at('not') and peek(1) == 'in'
+
+def expr(level: int) -> Node:
+    if level == len(LEVELS):
+        return cast()
+    line = cur().line
+    if level == 2 and accept('not'):
+        return Node('Unary', 'not', line, [expr(level)])
+    left = expr(level + 1)
+    while at_any(LEVELS[level]) or (level == 2 and not_in()):
+        op = advance().value
+        if op == 'not':
+            advance()
+            op = 'not in'
+        right = expr(level + 1)
+        left = Node('Binary', op, line, [left, right])
+        if level == 2 and (at_any(LEVELS[level]) or not_in()):
+            syntax_error('цепочки сравнений не поддерживаются')
+    return left
+
+def cast() -> Node:
+    result = unary()
+    while accept('as'):
+        result = Node('Cast', identifier(), result.line, [result])
+    return result
+
+def unary() -> Node:
+    if at('-') or at('~'):
+        t = advance()
+        return Node('Unary', t.value, t.line, [unary()])
+    return postfix()
+
+def arguments(closing: str) -> list[Node]:
+    args: list[Node] = []
+    while not at(closing):
+        if cur().kind == 'NAME' and peek(1) == '=':
+            key = advance().value
+            line = advance().line
+            args.append(Node('Kw', key, line, [expr(0)]))
+        else:
+            args.append(expr(0))
+        if not accept(','):
+            loop.break()
+    expect(closing)
+    return args
+
+def with_first(head: Node, rest: list[Node]) -> list[Node]:
+    result = [head]
+    for item in rest:
+        result.append(item)
+    return result
+
+def postfix() -> Node:
+    result = atom()
+    loop:
+        line = cur().line
+        if accept('.'):
+            member = expect_kind('NAME').value
+            if accept('('):
+                args = arguments(')')
+                result = Node('Method', member, line, with_first(result, args))
+            else:
+                result = Node('Field', member, line, [result])
+        elif accept('['):
+            start = nothing()
+            if not at(':'):
+                start = expr(0)
+            if accept(':'):
+                stop = nothing()
+                if not at(']'):
+                    stop = expr(0)
+                result = Node('Slice', '', line, [result, start, stop])
+            elif start.kind == '-':
+                syntax_error('ожидался индекс')
+            else:
+                result = Node('Index', '', line, [result, start])
+            expect(']')
+        else:
+            return result
+
+def call(title: str, line: int) -> Node:
+    return Node('Call', title, line, arguments(')'))
+
+def atom() -> Node:
+    t = cur()
+    line = t.line
+    if t.kind == 'INT':
+        return leaf('Int', advance().value, line)
+    if t.kind == 'FLOAT':
+        return leaf('Float', advance().value, line)
+    if t.kind == 'STRING':
+        return leaf('Str', advance().value, line)
+    if at('true') or at('false'):
+        return leaf('Bool', advance().value, line)
+    if accept('none'):
+        return leaf('None', '', line)
+    if accept('('):
+        inner = expr(0)
+        expect(')')
+        return inner
+    if accept('['):
+        return Node('List', '', line, arguments(']'))
+    if t.kind != 'NAME' or (t.value in RESERVED and t.value != 'loop'):
+        syntax_error('ожидалось выражение')
+    title = advance().value
+    if title == 'use' and accept('('):
+        p_uses.append(identifier() + '.swk')
+        expect('.')
+        expect('swk')
+        expect(')')
+        expect('.')
+        title = identifier()
+        expect('(')
+        return call(title, line)
+    if title in ['use', 'logic', 'print', 'loop'] and accept('.'):
+        part = expect_kind('NAME').value
+        if title == 'use':
+            title = part
+        else:
+            title = title + '.' + part
+        expect('(')
+        return call(title, line)
+    if accept('('):
+        if title == 'print' and cur().value in p_aliases:
+            return doc_print(line)
+        return call(title, line)
+    return leaf('Name', title, line)
+
+# ---------- Вывод дерева ----------
+def dump(tree: Node, depth: int):
+    print(str(depth) + ' ' + tree.kind + ' ' + str(tree.line) + ' ' + tree.value)
+    for kid in tree.kids:
+        dump(kid, depth + 1)
+
+args = sys.args()
+if len(args) == 0:
+    print('Запуск: python sweetkey.py parser.swk файл.swk')
+    sys.exit(1)
+
+p_tokens = tokenize(text.read(args[0]))
+dump(parse_program(), 0)
+
+//end(#parser.swk)
